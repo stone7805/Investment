@@ -64,17 +64,27 @@ def normalize_index(frame: pd.DataFrame, code: str, start: date, end: date) -> t
                "first_raw": d.index[0].date().isoformat(), "last_raw": d.index[-1].date().isoformat()}
 
 
-def _summary(rows: list[dict], field: str) -> dict:
+def _summary(rows: list[dict], field: str, *, label: str = "相对") -> dict:
     # 与所附原程序 percentile_of_last 一致：小于或等于当前值的样本占比。
     valid = [(r["date"], r[field]) for r in rows if r[field] is not None]
     if len(valid) < MIN_OBSERVATIONS:
-        raise ValueError(f"相对{field.upper()}有效同日样本不足 {MIN_OBSERVATIONS} 条：{len(valid)}")
+        raise ValueError(f"{label}{field.upper()}有效样本不足 {MIN_OBSERVATIONS} 条：{len(valid)}")
     values = pd.Series([v for _, v in valid], dtype="float64")
     latest = float(valid[-1][1])
     q = values.quantile([0.2, 0.5, 0.8])
     return {"first": valid[0][0], "date": valid[-1][0], "count": len(valid),
             "latest": latest, "percentile": float((values <= latest).mean() * 100),
             "p20": float(q.loc[0.2]), "p50": float(q.loc[0.5]), "p80": float(q.loc[0.8])}
+
+
+def absolute_series(index: pd.DataFrame) -> dict:
+    """仅用目标指数自身的五年原始交易日，不受基准缺失日期影响。"""
+    rows = [{"date": stamp.date().isoformat(),
+             "pe": None if pd.isna(row["pe"]) else float(row["pe"]),
+             "pb": None if pd.isna(row["pb"]) else float(row["pb"])}
+            for stamp, row in index[["pe", "pb"]].iterrows()]
+    return {"rows": rows,
+            "stats": {field: _summary(rows, field, label="自身") for field in ("pe", "pb")}}
 
 
 def relative_pair(main: pd.DataFrame, bench: pd.DataFrame) -> dict:
@@ -109,13 +119,16 @@ def build_snapshot(frames: dict[str, pd.DataFrame], config: dict, end: date,
     for target in config["targets"]:
         code = target["code"]
         pair = relative_pair(cleaned[code], cleaned[BENCHMARK_CODE])
-        for field, stat in pair["stats"].items():
-            lag = (end - date.fromisoformat(stat["date"])).days
-            if lag > MAX_STALE_DAYS:
-                raise ValueError(f"{code} 相对{field.upper()}最后有效日 {stat['date']} 滞后 {lag} 天，本次停止部署")
-            stat["lag_days"] = lag
-        result[code] = {**target, **pair, "raw": metadata[code], "source": (sources or {}).get(code, "公开接口")}
-    return {"schema": 1, "benchmark": {**config["benchmark"], "raw": metadata[BENCHMARK_CODE],
+        absolute = absolute_series(cleaned[code])
+        for kind, group in (("相对", pair), ("自身", absolute)):
+            for field, stat in group["stats"].items():
+                lag = (end - date.fromisoformat(stat["date"])).days
+                if lag > MAX_STALE_DAYS:
+                    raise ValueError(f"{code} {kind}{field.upper()}最后有效日 {stat['date']} 滞后 {lag} 天，本次停止部署")
+                stat["lag_days"] = lag
+        result[code] = {**target, **pair, "absolute": absolute, "raw": metadata[code],
+                        "source": (sources or {}).get(code, "公开接口")}
+    return {"schema": 2, "benchmark": {**config["benchmark"], "raw": metadata[BENCHMARK_CODE],
                                       "source": (sources or {}).get(BENCHMARK_CODE, "公开接口")},
             "window": {"start": start.isoformat(), "end": end.isoformat()},
             "source_note": "韭圈儿 index-data；PE(TTM)/PB 日频；按相同交易日对齐",
@@ -123,7 +136,7 @@ def build_snapshot(frames: dict[str, pd.DataFrame], config: dict, end: date,
 
 
 def check_snapshot(payload: dict, expected: tuple[str, ...] = EXPECTED_CODES) -> None:
-    if not isinstance(payload, dict) or payload.get("schema") != 1 or set(payload.get("indexes", {})) != set(expected):
+    if not isinstance(payload, dict) or payload.get("schema") != 2 or set(payload.get("indexes", {})) != set(expected):
         raise ValueError("相对估值缓存缺少完整的八个指数或版本不匹配")
     window = payload.get("window", {})
     start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
@@ -145,6 +158,26 @@ def check_snapshot(payload: dict, expected: tuple[str, ...] = EXPECTED_CODES) ->
                 v = r[field]
                 if v is not None and (not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0):
                     raise ValueError(f"{code} 无效相对{field.upper()}比值")
+        absolute_rows = item["absolute"]["rows"]
+        if (not isinstance(absolute_rows, list) or not absolute_rows
+                or len(absolute_rows) != len({r["date"] for r in absolute_rows})
+                or absolute_rows != sorted(absolute_rows, key=lambda r: r["date"])):
+            raise ValueError(f"{code} 自身估值样本为空、重复或无序")
+        for r in absolute_rows:
+            if not start <= date.fromisoformat(r["date"]) <= end:
+                raise ValueError(f"{code} 自身估值日期不在五年窗口")
+            for field in ("pe", "pb"):
+                v = r[field]
+                if v is not None and (not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0):
+                    raise ValueError(f"{code} 自身{field.upper()}包含无效值")
+        source_by_date = {r["date"]: r for r in absolute_rows}
+        for r in rows:
+            own_row = source_by_date.get(r["date"])
+            if own_row is None:
+                raise ValueError(f"{code} 相对比值日期不属于自身原始样本")
+            for field in ("pe", "pb"):
+                if r[field] is not None and own_row[field] is None:
+                    raise ValueError(f"{code} 相对{field.upper()}比值引用了缺失的自身估值")
         for field in ("pe", "pb"):
             stat = item["stats"][field]
             recalc = _summary(rows, field)
@@ -159,3 +192,16 @@ def check_snapshot(payload: dict, expected: tuple[str, ...] = EXPECTED_CODES) ->
                 raise ValueError(f"{code} {field.upper()}比值与源值不一致")
             if stat["lag_days"] != (end - date.fromisoformat(stat["date"])).days or stat["lag_days"] > MAX_STALE_DAYS:
                 raise ValueError(f"{code} 相对{field.upper()}数据过期或滞后天数不一致")
+            own = item["absolute"]["stats"][field]
+            own_recalc = _summary(absolute_rows, field, label="自身")
+            for key in ("first", "date", "count"):
+                if own_recalc[key] != own[key]:
+                    raise ValueError(f"{code} 自身{field.upper()}的 {key} 不一致")
+            for key in ("latest", "percentile", "p20", "p50", "p80"):
+                if not math.isclose(own_recalc[key], own[key], abs_tol=1e-8, rel_tol=1e-8):
+                    raise ValueError(f"{code} 自身{field.upper()}的 {key} 不一致")
+            if own["lag_days"] != (end - date.fromisoformat(own["date"])).days or own["lag_days"] > MAX_STALE_DAYS:
+                raise ValueError(f"{code} 自身{field.upper()}数据过期或滞后天数不一致")
+            source_value = source_by_date[stat["date"]][field]
+            if source_value is None or not math.isclose(source_value, stat["target_value"], abs_tol=1e-8, rel_tol=1e-8):
+                raise ValueError(f"{code} 相对{field.upper()}的自身源值与原始序列不一致")

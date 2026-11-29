@@ -51,6 +51,27 @@ class RelativeValuationTests(unittest.TestCase):
         self.assertEqual(res["stats"]["pe"]["percentile"], 100)
         self.assertEqual(res["stats"]["pe"]["count"], len(res["rows"]) - 1)
 
+    def test_own_percentile_uses_raw_days_not_benchmark_intersection(self):
+        from relative_valuation.core import absolute_series
+        start, end = date(2026, 7, 1), date(2026, 11, 27)
+        target = sample(EXPECTED_CODES[0])
+        target.loc[0, "pe"] = -99999
+        target.loc[1, "pb"] = None
+        target.loc[len(target) - 1, "pe"] = 48
+        main, meta = normalize_index(target, EXPECTED_CODES[0], start, end)
+        bench = sample(BENCHMARK_CODE).iloc[:-1]
+        bench, _ = normalize_index(bench, BENCHMARK_CODE, start, end)
+        own = absolute_series(main)
+        relative = relative_pair(main, bench)
+        self.assertEqual(meta["missing_pe"], 1)
+        self.assertEqual(own["stats"]["pe"]["latest"], 48)
+        self.assertEqual(own["stats"]["pe"]["percentile"], 100)
+        self.assertEqual(own["stats"]["pe"]["date"], "2026-11-27")
+        self.assertEqual(own["stats"]["pe"]["count"], len(main) - 1)
+        self.assertEqual(own["stats"]["pb"]["count"], len(main) - 1)
+        self.assertEqual(relative["stats"]["pe"]["date"], str(bench.index[-1].date()))
+        self.assertNotEqual(own["stats"]["pe"]["count"], relative["stats"]["pe"]["count"])
+
     def test_fail_on_repeated_dates_and_invalid_close(self):
         end = date(2026, 11, 27)
         s = sample(EXPECTED_CODES[0])
@@ -74,12 +95,26 @@ class RelativeValuationTests(unittest.TestCase):
             html = out.read_text(encoding="utf-8")
             self.assertIn('const D={', html)
             self.assertNotIn(MARKER, html)
-            self.assertEqual(html.count('"stats"'), 8)
+            self.assertEqual(html.count('"stats"'), 16)
+            self.assertIn('PE 自身五年历史分位', html)
+            self.assertIn('PB 自身五年历史分位', html)
             data = json.loads(inp.read_text(encoding="utf-8"))
             data["indexes"][EXPECTED_CODES[0]]["stats"]["pe"]["latest"] = 9
             inp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             before = out.read_bytes()
             with self.assertRaisesRegex(ValueError, "不一致"):
+                build(inp, out)
+            self.assertEqual(out.read_bytes(), before)
+            data = json.loads(json.dumps(payload))
+            data["indexes"][EXPECTED_CODES[0]]["absolute"]["stats"]["pb"]["percentile"] = 99
+            inp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "自身PB.*不一致"):
+                build(inp, out)
+            self.assertEqual(out.read_bytes(), before)
+            data = json.loads(json.dumps(payload))
+            data["indexes"][EXPECTED_CODES[0]]["absolute"]["rows"][-1]["pe"] = 1.0
+            inp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "自身PE.*不一致"):
                 build(inp, out)
             self.assertEqual(out.read_bytes(), before)
 
