@@ -1,6 +1,6 @@
-# 数据观察｜两融、板块估值与巴菲特指标
+# 数据观察｜两融、板块估值、相对估值与巴菲特指标
 
-面向 GitHub Pages 的静态数据门户。首页依次进入 **两融观察**、**板块估值**、**巴菲特指标**，并预留行业景气、风险指标和研究工具三个待开发模块。公开页面只展示已校验的数据；不是实时行情终端，也不构成投资建议。
+面向 GitHub Pages 的静态数据门户。首页依次进入 **两融观察**、**板块估值**、**相对估值**、**巴菲特指标**，并预留行业景气、风险指标和研究工具三个待开发模块。公开页面只展示已校验的数据；不是实时行情终端，也不构成投资建议。
 
 ## 本次升级要点
 
@@ -8,8 +8,9 @@
 | --- | --- | --- | --- |
 | 两融观察 | `docs/margin.html` | 东方财富两路接口；每项指标标注自身最后有效日 | 融资余额、买入强度、沪深300、历史百分位与趋势 |
 | 板块估值 | `docs/valuation.html` | AKShare 中证指数日频接口 `index_hist_csindex` | 预设代码检索、滚动 PE 趋势/分布/样本排名 |
+| 相对估值 | `docs/relative_valuation.html` | 韭圈儿 index-data + 用户提供的已校验 CSV | 八个目标指数相对沪深300的五年 PE/PB 比值、分位和日期样本 |
 | 巴菲特指标 | `docs/buffett.html` | AKShare/乐咕乐股 `stock_buffett_index_lg`；一次返回全历史 | A 股总市值/上年度名义 GDP、十年滚动百分位、三张交互图 |
-| 门户 | `docs/index.html` | 指向上述三个独立页面 | 模块入口及三个明确标为“待开发”的位置 |
+| 门户 | `docs/index.html` | 指向上述四个独立页面 | 模块入口及三个明确标为“待开发”的位置 |
 
 源程序 `buffett/buffett_indicator_china_original.py` 为用户上传稿，保留作口径参照；门户更新采用 `buffett/fetch.py` 与 `buffett/build.py`，不运行原脚本的 PNG 绘图逻辑。
 
@@ -20,22 +21,29 @@
 - 接口中同一日期完全重复的记录只计一次，冲突日期、非正 GDP/市值、未来日期或非有限数会报错；源站连续超过 14 天未给出新日期也会暂停此次部署。本地实测 8 条完全相同的重复日期。数据日期和百分位样本数在页面中直接显示；不把页面构建日当数据日。
 - 股票市场与经济总量口径受源站修订影响，百分位只是历史位置，不代表统一的高低估阈值。
 
+## 相对估值：数据、口径与当前限制
+
+- 目标与接口代码：中证2000 `932000.CSI`、创业板指 `399006.SZ`、科创50 `000688.SH`、中证500 `000905.SH`、中证1000 `000852.SH`、深证成指 `399001.SZ`、中证红利 **`000922.CSI`**、证券公司 `399975.SZ`；基准是沪深300 `000300.SH`。特别注意，附件脚本将中证红利映射为 `000922.SH`，实测此代码返回的估值全部为空且价格停在 2024-06-18；`000922.CSI` 返回有效估值，因此新模块按可核验接口代码修正。
+- 相对 PE = 目标 PE(TTM) / 同日沪深300 PE(TTM)，相对 PB = 目标 PB / 同日沪深300 PB。对同一个五年日历窗口（构建截止日向前五年，含首尾）按日期内连接；PE/PB 缺失、负数或零值不参与该指标统计。分位沿用附件 `percentile_of_last` 的 `<= 最新值` 占比口径，参考线按 20%/50%/80% 插值分位数计算。
+- 本地 2026-11-28 快照：沪深300及四只目标指数复用用户已附 CSV，另四只及中证2000逐一低频抓取。中证2000 的五年窗口内 PE/PB 有 **415 条**空缺/非正；页面只展示有值部分及其有效样本数，不能称为五年完整有效数据。科创50 快照截至 **2026-11-26**；其余最新有效日期由生成页分别列出。每次构建要求每个指标至少 60 条同日样本，最后有效日不得晚于截止日或滞后超过 14 天，否则停止发布。
+- `docs/relative_valuation.html` 为提交后的静态预览，页面自带数值、图表与样本日期，图表库 ECharts 需联网。浏览器切换指数不直接连接数据站。`data/` 被 git 忽略，源样本位于本地 `data/relative_seed/`，部署工作流默认自行串行拉取，不依赖这些本地文件。
+
 ## 升级已在用的 GitHub 仓库
 
-**不要上传 ZIP 文件本身。** 先备份你当前仓库的关键文件和可访问的 Pages 地址。在 GitHub 网页上传本项目 ZIP *内部*文件，保持仓库根目录结构；如果 GitHub 上传界面不能保留文件夹，可逐级上传并核对 `.github/workflows/update.yml`、`buffett/`、`valuation/`、`tests/`、`docs/` 路径。请勿覆盖无关文件。
+这是基于公开仓库 `stone7805/Investment` 的本地工作副本；当前修改未提交、未推送到 GitHub，线上网址不会自动改变。先备份仓库关键文件，再审阅改动并按你自己的权限提交/推送；不要直接上传用户附件原 ZIP（内含二进制依赖和旧样本）。需保留 `.github/workflows/update.yml`、`relative_valuation/`、`tests/`、`docs/` 的路径，请勿覆盖无关文件。
 
-此升级会将原 `docs/index.html` 两融首页换为**门户首页**，原两融页移动到 `docs/margin.html`。新入口是原 Pages 地址，旧首页直达两融的书签需改为 `/margin.html`。保留相同路径 `.github/workflows/update.yml` 作为唯一部署工作流，避免两套工作流竞争。首次上传时包内的 `docs/` 是**本地校验用预览**（来源日期以页面标注为准），请在分享网址前手动运行一次 Actions 并核实部署步骤绿色。
+本次在现有门户首页增加第四个入口，不改动原两融页、板块估值页和巴菲特指标页的功能。保留 `.github/workflows/update.yml` 作为唯一部署工作流。首次提交的 `docs/` 是**本地校验用预览**（来源日期以页面标注为准），分享线上网址前请运行 Actions 并核实部署绿色。
 
 操作步骤：
 
 1. 仓库 `Settings → Pages → Source` 保持 **GitHub Actions**。
-2. 在仓库根目录上传或更新 ZIP 内所有文件和目录；`.github` 是隐藏目录，提交后确认它存在。
-3. `Actions → 更新数据观察门户 → Run workflow` 手动运行，检查“两融抓取”“指数估值抓取”“巴菲特指标抓取”“13 项以上测试”和 `deploy-pages` 均成功，再访问原 Pages 地址。每日凌晨/早盘数据可滞后，以页面最新有效日期为准。
-4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、估值 JSON、巴菲特 JSON/CSV 和 `run.log`（90 天）。
+2. 在工作副本中审阅 `git diff` 和新增文件，按权限提交、推送到该仓库；若使用网页上传，仅上传本地工作副本中需要修改的源文件与 `docs/` 预览，保持 `.github` 等目录结构。
+3. `Actions → 更新数据观察门户 → Run workflow` 手动运行，检查“两融抓取”“指数估值抓取”“巴菲特指标抓取”“相对估值抓取”“21 项以上测试”和 `deploy-pages` 均成功，再访问原 Pages 地址。每日凌晨/早盘数据可滞后，以页面最新有效日期为准。
+4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV 和 `run.log`（90 天）。
 
 ## 低频顺序请求与限制
 
-工作流默认在**北京时间工作日 09:15**触发一次（UTC `15 1 * * 1-5`）；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**。临时网络错误有限次数退避；当能明确识别 401/403/429 限流错误时停止本次更新，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。**
+工作流默认在**北京时间工作日 09:15**触发一次（UTC `15 1 * * 1-5`）；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**；相对估值的九只指数（含沪深300）串行请求、相邻请求至少 12 秒并增加小幅随机等待，已提供且不超过四天的可信 CSV 可在本地显式 `--seed-dir` 时优先复用（Actions 默认不带此参数）。临时网络错误有限次数退避；当能明确识别 401/403/429 限流错误时停止本次更新，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。** 相对估值的每次更新默认全量下载九条五年序列；如源站有使用条款或配额要求，应以其要求为准。
 
 估值页仅查询 `valuation/indexes.json` 中已成功抓取的中证指数代码。目前示例含 930901（动漫游戏）、931140（医药50）、931454（港股通消费）。输入新代码不会直接联网；要新增支持的指数，先扩清单、核对数据源是否返回“滚动市盈率”，再运行工作流。AKShare 升级可能变更函数名或字段，本项目已经兼容当前 `index_hist_csindex`；接口更改时会明确失败而非虚构数值。
 
@@ -48,9 +56,11 @@ python -m pip install -r requirements.txt
 python eastmoney_margin_5y_mergechatgpt.py --years 5 --output data/融资融券近五年合并分析.xlsx
 python valuation/fetch.py --config valuation/indexes.json --output data/valuation.json
 python buffett/fetch.py --years 10 --output data/buffett.json --csv data/buffett_indicator_data.csv
+python relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12
 python build_site.py --input data/融资融券近五年合并分析.xlsx --output docs/margin.html
 python valuation/build.py --input data/valuation.json --output docs/valuation.html
 python buffett/build.py --input data/buffett.json --output docs/buffett.html
+python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
 python build_portal.py --input portal_template.html --output docs/index.html
 python -m unittest discover -s tests -v
 ```
@@ -63,4 +73,5 @@ python -m unittest discover -s tests -v
 - `site_template.html`, `build_site.py`, `eastmoney_margin_5y_mergechatgpt.py`：两融数据与图表，包含先前的缺失百分位修复。
 - `valuation/indexes.json`, `valuation/fetch.py`, `valuation/template.html`, `valuation/build.py`：白名单指数估值。
 - `buffett/buffett_indicator_china_original.py`, `buffett/fetch.py`, `buffett/template.html`, `buffett/build.py`：原稿备份、低频抓取、百分位计算和看板。
+- `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `template.html`, `build.py`：八个指数相对沪深300的 PE/PB 同日比值、低频抓取与静态页。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。

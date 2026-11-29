@@ -36,11 +36,16 @@ jobs:
         run: sleep 20
       - name: 获取巴菲特指标（接口全量一次）
         run: python buffett/fetch.py --output data/buffett.json --csv data/buffett_indicator_data.csv --years 10
-      - name: 生成三个数据页面与门户
+      - name: 模块之间等待（低频顺序运行）
+        run: sleep 20
+      - name: 获取相对估值（九只指数串行、限流即停）
+        run: python relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12
+      - name: 生成四个数据页面与门户
         run: |
           python build_site.py --input data/融资融券近五年合并分析.xlsx --output docs/margin.html
           python valuation/build.py --input data/valuation.json --output docs/valuation.html
           python buffett/build.py --input data/buffett.json --output docs/buffett.html
+          python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
           python build_portal.py --input portal_template.html --output docs/index.html
       - name: 检查数据计算、链接和页面
         run: python -m unittest discover -s tests -v
@@ -54,6 +59,7 @@ jobs:
             data/buffett.json
             data/buffett_indicator_data.csv
             data/valuation.json
+            data/relative_valuation.json
             run.log
           if-no-files-found: warn
           retention-days: 90

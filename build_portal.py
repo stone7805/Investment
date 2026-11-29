@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成门户首页；构建顺序应在两类页面验证通过之后。"""
+"""生成门户首页；构建顺序应在四个模块页面验证通过之后。"""
 import argparse
 import logging
 from pathlib import Path
@@ -7,7 +7,7 @@ from pathlib import Path
 
 def build(source: Path, target: Path):
     text = source.read_text(encoding="utf-8")
-    for page in ("margin.html", "valuation.html", "buffett.html"):
+    for page in ("margin.html", "valuation.html", "relative_valuation.html", "buffett.html"):
         if f'href="{page}"' not in text or not (target.parent / page).is_file():
             raise ValueError(f"门户模块链接或页面缺失：{page}")
     target.parent.mkdir(parents=True, exist_ok=True)

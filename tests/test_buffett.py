@@ -81,11 +81,11 @@ class BuffettTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "docs/index.html"
             dest.parent.mkdir()
-            for name in ("margin.html", "valuation.html", "buffett.html"):
+            for name in ("margin.html", "valuation.html", "relative_valuation.html", "buffett.html"):
                 (dest.parent / name).write_text("<html></html>", encoding="utf-8")
             build_portal(ROOT / "portal_template.html", dest)
             text = dest.read_text(encoding="utf-8")
-            for name in ("margin.html", "valuation.html", "buffett.html"):
+            for name in ("margin.html", "valuation.html", "relative_valuation.html", "buffett.html"):
                 self.assertIn(f'href="{name}"', text)
             self.assertIn("待开发", text)
             (dest.parent / "buffett.html").unlink()
