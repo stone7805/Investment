@@ -11,6 +11,7 @@ import random
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -19,15 +20,18 @@ import pandas as pd
 
 try:
     from .core import (BENCHMARK_CODE, EXPECTED_CODES, build_snapshot,
-                       check_snapshot, load_config, normalize_index)
+                       check_snapshot, load_config, normalize_index, with_erp)
 except ImportError:
     from core import (BENCHMARK_CODE, EXPECTED_CODES, build_snapshot,
-                      check_snapshot, load_config, normalize_index)
+                      check_snapshot, load_config, normalize_index, with_erp)
 
 LOG = logging.getLogger("relative-valuation-fetch")
 URL = "https://pre.jiucaishuo.com/v4/open-ai/index-data"
+YIELD_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 SOURCE = "韭圈儿 index-data（公开接口）"
 SEED_SOURCE = "用户提供的 CSV（韭圈儿 index-data 历史快照）"
+YIELD_SOURCE = "东方财富 RPTA_WEB_TREASURYYIELD / EMM00166466（%）"
+YIELD_SEED_SOURCE = "用户提供的 cn_10y.csv（东方财富10年国债收益率历史快照，%）"
 HEADER = ["日期", "收盘价", "pe", "pb", "roe"]
 
 
@@ -98,6 +102,58 @@ def fetch_index(code: str, start: date, end: date, pacer: RequestPacer,
     raise RuntimeError(f"{code} 网络连续失败：{last_error}") from last_error
 
 
+def fetch_treasury(start: date, end: date, pacer: RequestPacer, *, timeout: int = 30,
+                   retries: int = 3) -> pd.DataFrame:
+    """东方财富中国10年国债收益率，分页串行；拒绝/限流立即停止。"""
+    records, page, pages = [], 1, None
+    while pages is None or page <= pages:
+        params = {"reportName": "RPTA_WEB_TREASURYYIELD", "columns": "ALL",
+                  "filter": f"(SOLAR_DATE>='{start}')(SOLAR_DATE<='{end}')",
+                  "pageNumber": str(page), "pageSize": "500", "sortTypes": "1",
+                  "sortColumns": "SOLAR_DATE", "source": "WEB", "client": "WEB"}
+        url = YIELD_URL + "?" + urllib.parse.urlencode(params)
+        last_error = None
+        for attempt in range(1, retries + 1):
+            pacer.wait()
+            LOG.info("国债收益率第 %d 页，尝试 %d/%d", page, attempt, retries)
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Investment-relative-valuation/1.0 (+https://github.com/stone7805/Investment)",
+                                                          "Accept": "application/json"}, method="GET")
+                with urllib.request.urlopen(req, timeout=timeout) as response:
+                    raw = response.read(4 * 1024 * 1024 + 1)
+                if len(raw) > 4 * 1024 * 1024:
+                    raise ValueError("国债收益率响应超过大小上限")
+                payload = json.loads(raw.decode("utf-8-sig"))
+                if not isinstance(payload, dict) or not payload.get("success"):
+                    raise RequestLimited("国债收益率接口返回错误或访问受限，停止更新")
+                result = payload.get("result") or {}
+                rows = result.get("data") or []
+                total = int(result.get("pages") or 0)
+                if not isinstance(rows, list) or total < 1 or (pages is not None and total != pages):
+                    raise ValueError("国债收益率分页信息或字段异常")
+                if any(not isinstance(row, dict) or "SOLAR_DATE" not in row or "EMM00166466" not in row for row in rows):
+                    raise ValueError("国债收益率字段已变更")
+                pages = total
+                records.extend(rows)
+                LOG.info("国债收益率第 %d/%d 页，收到 %d 条", page, pages, len(rows))
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403, 429):
+                    raise RequestLimited(f"国债收益率 HTTP {exc.code}，停止更新") from exc
+                last_error = exc
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+                last_error = exc
+            if attempt < retries:
+                pacer.sleep((30, 90)[min(attempt - 1, 1)])
+        else:
+            raise RuntimeError(f"国债收益率连续网络失败：{last_error}") from last_error
+        page += 1
+    if not records:
+        raise ValueError("五年窗口内国债收益率无数据")
+    frame = pd.DataFrame(records)
+    return frame.rename(columns={"SOLAR_DATE": "date", "EMM00166466": "cn_10y"})[["date", "cn_10y"]]
+
+
 def _seed(path: Path, code: str, start: date, end: date, max_lag_days: int):
     file = path / f"{code}_index.csv"
     if not file.is_file():
@@ -114,7 +170,8 @@ def _seed(path: Path, code: str, start: date, end: date, max_lag_days: int):
 
 def fetch_and_save(config_path: Path, output: Path, *, end: date | None = None,
                    seed_dir: Path | None = None, max_seed_lag: int = 4,
-                   fetcher=fetch_index, pacer: RequestPacer | None = None) -> dict:
+                   fetcher=fetch_index, pacer: RequestPacer | None = None,
+                   yield_fetcher=fetch_treasury, yield_seed: Path | None = None) -> dict:
     config = load_config(config_path)
     end = end or date.today()
     if end > date.today():
@@ -130,9 +187,18 @@ def fetch_and_save(config_path: Path, output: Path, *, end: date | None = None,
         else:
             frames[code] = local
             sources[code] = SEED_SOURCE
-    payload = build_snapshot(frames, config, end, sources)
-    check_snapshot(payload)
-    # 只有九只数据均通过完整校验，才原子替换旧快照；页面构建与测试由部署工作流随后检查。
+    base = build_snapshot(frames, config, end, sources)
+    if yield_seed is not None:
+        if not yield_seed.is_file():
+            raise ValueError(f"国债收益率本地快照不存在：{yield_seed}")
+        yield_frame = pd.read_csv(yield_seed, dtype=str)
+        yield_source = YIELD_SEED_SOURCE
+    else:
+        yield_frame = yield_fetcher(start, end, pacer)
+        yield_source = YIELD_SOURCE
+    payload = with_erp(base, yield_frame, source=yield_source)
+    # 只有指数和国债收益率全部通过完整校验，才原子替换旧快照；随后由部署工作流检查页面。
+
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix="relative-", suffix=".json", dir=output.parent)
     try:
@@ -151,6 +217,7 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=Path("relative_valuation/indexes.json"))
     parser.add_argument("--output", type=Path, default=Path("data/relative_valuation.json"))
     parser.add_argument("--seed-dir", type=Path, default=None, help="可选：可信的原始 CSV 目录；仅最近四天内快照可直接复用")
+    parser.add_argument("--yield-seed", type=Path, default=None, help="本地复核用 cn_10y.csv；工作流默认拉取东方财富全五年数据")
     parser.add_argument("--end", type=date.fromisoformat, default=None, help="YYYY-MM-DD，默认今天")
     parser.add_argument("--min-interval", type=float, default=12, help="请求间隔至少八秒，默认 12 秒，另加少量抖动")
     args = parser.parse_args()
@@ -160,7 +227,7 @@ def main() -> int:
         parser.error("--min-interval 必须在 8 至 120 秒")
     try:
         fetch_and_save(args.config, args.output, end=args.end, seed_dir=args.seed_dir,
-                       pacer=RequestPacer(args.min_interval))
+                       yield_seed=args.yield_seed, pacer=RequestPacer(args.min_interval))
         return 0
     except Exception:
         LOG.exception("相对估值更新失败；保留旧缓存与线上页面")

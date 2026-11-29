@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 两融观察 | `docs/margin.html` | 东方财富两路接口；每项指标标注自身最后有效日 | 融资余额、买入强度、沪深300、历史百分位与趋势 |
 | 板块估值 | `docs/valuation.html` | AKShare 中证指数日频接口 `index_hist_csindex` | 预设代码检索、滚动 PE 趋势/分布/样本排名 |
-| 相对估值 | `docs/relative_valuation.html` | 韭圈儿 index-data + 用户提供的已校验 CSV | 八指数自身 PE/PB 的五年历史分位，以及相对沪深300的比值、分位和日期样本 |
+| 相对估值 | `docs/relative_valuation.html` | 韭圈儿 index-data（日频 PE/PB）+ 东方财富中国10年国债收益率 | 八指数五项近五年分位同表：自身 PE、PB，相对沪深300的 PE、PB，以及 ERP |
 | 巴菲特指标 | `docs/buffett.html` | AKShare/乐咕乐股 `stock_buffett_index_lg`；一次返回全历史 | A 股总市值/上年度名义 GDP、十年滚动百分位、三张交互图 |
 | 门户 | `docs/index.html` | 指向上述四个独立页面 | 模块入口及三个明确标为“待开发”的位置 |
 
@@ -25,7 +25,8 @@
 
 - 目标与接口代码：中证2000 `932000.CSI`、创业板指 `399006.SZ`、科创50 `000688.SH`、中证500 `000905.SH`、中证1000 `000852.SH`、深证成指 `399001.SZ`、中证红利 **`000922.CSI`**、证券公司 `399975.SZ`；基准是沪深300 `000300.SH`。特别注意，附件脚本将中证红利映射为 `000922.SH`，实测此代码返回的估值全部为空且价格停在 2024-06-18；`000922.CSI` 返回有效估值，因此新模块按可核验接口代码修正。
 - 相对 PE = 目标 PE(TTM) / 同日沪深300 PE(TTM)，相对 PB = 目标 PB / 同日沪深300 PB。**自身 PE/PB 历史分位**则直接以各目标指数自身五年窗口的有效原始交易日为样本，不要求基准同日有效；自身与相对分位均沿用附件 `percentile_of_last` 的 `<= 最新值` 占比口径，但分母不同、分别列出最新有效日与样本量。五年日历窗口从构建截止日向前五年（含首尾），原始 PE/PB 缺失、负数或零值不参与相应统计；相对比值还要求基准同日有效。图中 20%/50%/80% 参考线仅针对相对比值按插值分位数计算。
-- 本地 2026-11-29 快照为九只指数逐一低频获取的五年序列；八个目标指数各自计算 PE/PB 当前值和自身分位，并保留原有相对沪深300的比值与分位。中证2000 五年窗口内有 **415 条** PE/PB 空缺/非正，仅 **797 个**有效自身 PE/PB 样本，不能称为五年完整有效数据。全部指标的最新有效交易日为 **2026-11-27**（周末不产生新交易数据）；各指标日期和样本量见生成页。每次构建要求每个指标至少 60 条有效样本，最后有效日不得晚于截止日或滞后超过 14 天，否则停止发布。
+- 五项分位为：目标指数自身 PE、PB，相对沪深300的 PE、PB，以及 ERP（股权风险溢价）。ERP（百分点）= 100 / 指数 PE(TTM) − 中国10年期国债收益率（%），使用东方财富 `RPTA_WEB_TREASURYYIELD` 的 `EMM00166466` 字段。PE 与国债收益率必须为同一交易日有效值，缺日不前填/后填；原接口休市日可返回空收益率，程序验证后记录空值数量并排除；分位与其他指标同用五年窗口内“<= 最新值”的有效样本占比。ERP 的分位越高只表示历史位置越高，不是买卖建议。五项分位在同一张八指数总览表分别标注当前值、最新有效日与样本数。
+- 本地 2026-11-29 快照基于九只指数逐一低频获取的五年序列，以及用户提供且全量校验的 `cn_10y.csv` 升级生成；自动化工作流会顺序拉取东方财富国债数据。八个目标指数各自计算 PE/PB 当前值和自身分位，并保留原有相对沪深300的比值与分位。中证2000 五年窗口内有 **415 条** PE/PB 空缺/非正，仅 **797 个**有效自身 PE/PB 样本，不能称为五年完整有效数据。全部指标的最新有效交易日为 **2026-11-27**（周末不产生新交易数据）；各指标日期和样本量见生成页。每次构建要求每个指标至少 60 条有效样本，最后有效日不得晚于截止日或滞后超过 14 天，否则停止发布。
 - `docs/relative_valuation.html` 为提交后的静态预览，页面自带数值、图表与样本日期，图表库 ECharts 需联网。浏览器切换指数不直接连接数据站。`data/` 被 git 忽略，源样本位于本地 `data/relative_seed/`，部署工作流默认自行串行拉取，不依赖这些本地文件。
 
 ## 升级已在用的 GitHub 仓库
@@ -38,12 +39,12 @@
 
 1. 仓库 `Settings → Pages → Source` 保持 **GitHub Actions**。
 2. 在工作副本中审阅 `git diff` 和新增文件，按权限提交、推送到该仓库；若使用网页上传，仅上传本地工作副本中需要修改的源文件与 `docs/` 预览，保持 `.github` 等目录结构。
-3. `Actions → 更新数据观察门户 → Run workflow` 手动运行，检查“两融抓取”“指数估值抓取”“巴菲特指标抓取”“相对估值抓取”“22 项以上测试”和 `deploy-pages` 均成功，再访问原 Pages 地址。每日凌晨/早盘数据可滞后，以页面最新有效日期为准。
+3. `Actions → 更新数据观察门户 → Run workflow` 手动运行，检查“两融抓取”“指数估值抓取”“巴菲特指标抓取”“相对估值抓取”“27 项以上测试”和 `deploy-pages` 均成功，再访问原 Pages 地址。每日凌晨/早盘数据可滞后，以页面最新有效日期为准。
 4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV 和 `run.log`（90 天）。
 
 ## 低频顺序请求与限制
 
-工作流默认在**北京时间工作日 09:15**触发一次（UTC `15 1 * * 1-5`）；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**；相对估值的九只指数（含沪深300）串行请求、相邻请求至少 12 秒并增加小幅随机等待，已提供且不超过四天的可信 CSV 可在本地显式 `--seed-dir` 时优先复用（Actions 默认不带此参数）。临时网络错误有限次数退避；当能明确识别 401/403/429 限流错误时停止本次更新，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。** 相对估值的每次更新默认全量下载九条五年序列；如源站有使用条款或配额要求，应以其要求为准。
+工作流默认在**北京时间工作日 09:15**触发一次（UTC `15 1 * * 1-5`）；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**；相对估值的九只指数（含沪深300）及国债收益率分页串行请求、相邻请求至少 12 秒并增加小幅随机等待，已提供且不超过四天的可信 CSV 可在本地显式 `--seed-dir` 时优先复用（Actions 默认不带此参数）。临时网络错误有限次数退避；当能明确识别 401/403/429 限流错误时停止本次更新，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。** 相对估值的每次更新默认全量下载九条五年序列；如源站有使用条款或配额要求，应以其要求为准。
 
 估值页仅查询 `valuation/indexes.json` 中已成功抓取的中证指数代码。目前示例含 930901（动漫游戏）、931140（医药50）、931454（港股通消费）。输入新代码不会直接联网；要新增支持的指数，先扩清单、核对数据源是否返回“滚动市盈率”，再运行工作流。AKShare 升级可能变更函数名或字段，本项目已经兼容当前 `index_hist_csindex`；接口更改时会明确失败而非虚构数值。
 
@@ -56,7 +57,7 @@ python -m pip install -r requirements.txt
 python eastmoney_margin_5y_mergechatgpt.py --years 5 --output data/融资融券近五年合并分析.xlsx
 python valuation/fetch.py --config valuation/indexes.json --output data/valuation.json
 python buffett/fetch.py --years 10 --output data/buffett.json --csv data/buffett_indicator_data.csv
-python relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12
+python relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12  # 含国债收益率串行分页抓取；仅本地验证可传 --yield-seed data/cn_10y.csv
 python build_site.py --input data/融资融券近五年合并分析.xlsx --output docs/margin.html
 python valuation/build.py --input data/valuation.json --output docs/valuation.html
 python buffett/build.py --input data/buffett.json --output docs/buffett.html
@@ -73,5 +74,5 @@ python -m unittest discover -s tests -v
 - `site_template.html`, `build_site.py`, `eastmoney_margin_5y_mergechatgpt.py`：两融数据与图表，包含先前的缺失百分位修复。
 - `valuation/indexes.json`, `valuation/fetch.py`, `valuation/template.html`, `valuation/build.py`：白名单指数估值。
 - `buffett/buffett_indicator_china_original.py`, `buffett/fetch.py`, `buffett/template.html`, `buffett/build.py`：原稿备份、低频抓取、百分位计算和看板。
-- `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `template.html`, `build.py`：八个指数相对沪深300的 PE/PB 同日比值、低频抓取与静态页。
+- `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `upgrade_cache.py`, `template.html`, `build.py`：八指数五项分位、国债收益率顺序抓取/本地旧缓存升级及静态页。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。

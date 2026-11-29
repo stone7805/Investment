@@ -87,6 +87,78 @@ def absolute_series(index: pd.DataFrame) -> dict:
             "stats": {field: _summary(rows, field, label="自身") for field in ("pe", "pb")}}
 
 
+def normalize_treasury(frame: pd.DataFrame, start: date, end: date) -> tuple[pd.DataFrame, dict]:
+    """严格校验国债收益率日频记录；源字段单位为百分比，不是小数。"""
+    if not isinstance(frame, pd.DataFrame) or frame.empty or not {"date", "cn_10y"}.issubset(frame.columns):
+        raise ValueError("10年期国债收益率无日期或数值")
+    d = frame[["date", "cn_10y"]].copy()
+    d["date"] = pd.to_datetime(d["date"], errors="raise")
+    if d["date"].isna().any() or d["date"].duplicated().any() or (d["date"] != d["date"].dt.normalize()).any():
+        raise ValueError("10年期国债收益率日期缺失、重复或含时间")
+    if (d["date"].dt.date > date.today()).any():
+        raise ValueError("10年期国债收益率含未来日期")
+    # 原接口在休市日也返回日期，收益率字段为 null；先校验全部原始记录，再显式排除这些空值。
+    d["cn_10y"] = pd.to_numeric(d["cn_10y"], errors="raise")
+    valid = d["cn_10y"].dropna()
+    if not valid.map(math.isfinite).all() or not valid.between(0, 100, inclusive="neither").all():
+        raise ValueError("10年期国债收益率非有限或不在 0%—100% 之间")
+    d = d.loc[d["date"].dt.date.between(start, end)].sort_values("date")
+    source_count, missing_count = len(d), int(d["cn_10y"].isna().sum())
+    d = d.dropna(subset=["cn_10y"])
+    if d.empty:
+        raise ValueError("五年窗口内无有效10年期国债收益率")
+    d = d.set_index("date")
+    d.index.name = "date"
+    meta = {"count": int(len(d)), "source_rows": source_count, "missing_yield": missing_count,
+            "first": d.index[0].date().isoformat(), "last": d.index[-1].date().isoformat()}
+    if (end - d.index[-1].date()).days > MAX_STALE_DAYS:
+        raise ValueError("10年期国债收益率最新数据超过14天")
+    return d, meta
+
+
+def _erp_rows(absolute_rows: list[dict], yield_by_date: dict[str, float]) -> list[dict]:
+    """ERP（百分点）= 100/PE(TTM) - 当日10年期国债收益率（%）；不填补不同日数据。"""
+    out = []
+    for row in absolute_rows:
+        pe, y = row["pe"], yield_by_date.get(row["date"])
+        value = None if pe is None or y is None else 100.0 / pe - y
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"ERP 含非有限值：{row['date']}")
+        out.append({"date": row["date"], "erp": value})
+    return out
+
+
+def with_erp(base: dict, treasury_frame: pd.DataFrame, *, source: str) -> dict:
+    """对已校验的 schema 2 快照增补 ERP；可复用可信缓存而不重复抓取九只指数。"""
+    if not isinstance(base, dict) or base.get("schema") != 2 or not isinstance(source, str) or not source.strip():
+        raise ValueError("ERP 需要完整旧快照与明确国债数据来源")
+    check_snapshot(base, allow_legacy=True)
+    start, end = (date.fromisoformat(base["window"][key]) for key in ("start", "end"))
+    y, meta = normalize_treasury(treasury_frame, start, end)
+    yield_rows = [{"date": stamp.date().isoformat(), "cn_10y": float(rate)}
+                  for stamp, rate in y["cn_10y"].items()]
+    by_date = {row["date"]: row["cn_10y"] for row in yield_rows}
+    result = json.loads(json.dumps(base, ensure_ascii=False, allow_nan=False))
+    result["schema"] = 3
+    # 内嵌快照只保留有效收益率；同时记录原始空值数量，便于核对接口日历缺口。
+    result["treasury"] = {"source": source, "unit": "%", "rows": yield_rows,
+                          **{**meta, "source_rows": len(yield_rows), "missing_yield": 0},
+                          "fetch_audit": {"raw_rows": meta["source_rows"], "null_yield_rows": meta["missing_yield"]}}
+    for code in EXPECTED_CODES:
+        own = result["indexes"][code]["absolute"]["rows"]
+        erp_rows = _erp_rows(own, by_date)
+        stat = _summary(erp_rows, "erp", label="ERP")
+        stat["lag_days"] = (end - date.fromisoformat(stat["date"])).days
+        if stat["lag_days"] > MAX_STALE_DAYS:
+            raise ValueError(f"{code} ERP最后有效日过期")
+        source_row = next(row for row in reversed(own) if row["date"] == stat["date"])
+        stat["pe"] = source_row["pe"]
+        stat["cn_10y"] = by_date[stat["date"]]
+        result["indexes"][code]["erp"] = stat
+    check_snapshot(result)
+    return result
+
+
 def relative_pair(main: pd.DataFrame, bench: pd.DataFrame) -> dict:
     common = main[["pe", "pb"]].join(bench[["pe", "pb"]], how="inner", lsuffix="_main", rsuffix="_bench")
     if common.empty:
@@ -135,13 +207,38 @@ def build_snapshot(frames: dict[str, pd.DataFrame], config: dict, end: date,
             "indexes": result}
 
 
-def check_snapshot(payload: dict, expected: tuple[str, ...] = EXPECTED_CODES) -> None:
-    if not isinstance(payload, dict) or payload.get("schema") != 2 or set(payload.get("indexes", {})) != set(expected):
+def check_snapshot(payload: dict, expected: tuple[str, ...] = EXPECTED_CODES,
+                   *, allow_legacy: bool = False) -> None:
+    version = payload.get("schema") if isinstance(payload, dict) else None
+    if version not in ((2, 3) if allow_legacy else (3,)) or set(payload.get("indexes", {})) != set(expected):
         raise ValueError("相对估值缓存缺少完整的八个指数或版本不匹配")
     window = payload.get("window", {})
     start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
     if end < start or payload.get("benchmark", {}).get("code") != BENCHMARK_CODE:
         raise ValueError("窗口或基准有误")
+    yield_by_date: dict[str, float] = {}
+    if version == 3:
+        t = payload.get("treasury", {})
+        yrows = t.get("rows") if isinstance(t, dict) else None
+        if not isinstance(yrows, list) or not yrows or t.get("unit") != "%" or not t.get("source"):
+            raise ValueError("缺少10年期国债收益率来源或日频数据")
+        if yrows != sorted(yrows, key=lambda r: r["date"]):
+            raise ValueError("10年期国债收益率日期无序")
+        yframe = pd.DataFrame(yrows)
+        norm, meta = normalize_treasury(yframe, start, end)
+        if (len(norm) != len(yrows) or any(t.get(k) != meta[k] for k in ("count", "source_rows", "missing_yield", "first", "last"))):
+            raise ValueError("10年期国债收益率元数据或窗口不一致")
+        audit = t.get("fetch_audit", {})
+        if (not isinstance(audit, dict) or not isinstance(audit.get("raw_rows"), int)
+                or not isinstance(audit.get("null_yield_rows"), int)
+                or audit["raw_rows"] != len(yrows) + audit["null_yield_rows"]
+                or audit["null_yield_rows"] < 0):
+            raise ValueError("10年期国债收益率原始空值审计不一致")
+        for row in yrows:
+            value = row["cn_10y"]
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+                raise ValueError("10年期国债收益率数值不合法")
+            yield_by_date[row["date"]] = float(value)
     for code in expected:
         item = payload["indexes"][code]
         if item.get("code") != code or not item.get("name") or not item.get("alias"):
@@ -205,3 +302,23 @@ def check_snapshot(payload: dict, expected: tuple[str, ...] = EXPECTED_CODES) ->
             source_value = source_by_date[stat["date"]][field]
             if source_value is None or not math.isclose(source_value, stat["target_value"], abs_tol=1e-8, rel_tol=1e-8):
                 raise ValueError(f"{code} 相对{field.upper()}的自身源值与原始序列不一致")
+        if version == 3:
+            erp_rows = _erp_rows(absolute_rows, yield_by_date)
+            erp = payload["indexes"][code].get("erp")
+            if not isinstance(erp, dict):
+                raise ValueError(f"{code} 缺少 ERP 分位")
+            recalc_erp = _summary(erp_rows, "erp", label="ERP")
+            for key in ("first", "date", "count"):
+                if recalc_erp[key] != erp.get(key):
+                    raise ValueError(f"{code} ERP {key} 与原始序列不一致")
+            for key in ("latest", "percentile", "p20", "p50", "p80"):
+                if not isinstance(erp.get(key), (int, float)) or not math.isclose(recalc_erp[key], erp[key], abs_tol=1e-8, rel_tol=1e-8):
+                    raise ValueError(f"{code} ERP {key} 与原始序列不一致")
+            valid_date = erp["date"]
+            source_pe = next(row["pe"] for row in reversed(absolute_rows) if row["date"] == valid_date)
+            source_yield = yield_by_date[valid_date]
+            if (source_pe is None or not math.isclose(erp["pe"], source_pe, abs_tol=1e-8)
+                    or not math.isclose(erp["cn_10y"], source_yield, abs_tol=1e-8)
+                    or erp.get("lag_days") != (end - date.fromisoformat(valid_date)).days
+                    or erp["lag_days"] > MAX_STALE_DAYS):
+                raise ValueError(f"{code} ERP 来源字段或数据日期不一致")
