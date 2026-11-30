@@ -1,16 +1,22 @@
 name: 更新数据观察门户
+
 on:
   workflow_dispatch:
   schedule:
-    # UTC 01:15 = 北京时间工作日 09:15；每天只运行一次，GitHub 可能延迟
+    # UTC 01:15 = 北京时间工作日 09:15（主触发）
     - cron: '15 1 * * 1-5'
+    # UTC 01:35 = 北京时间工作日 09:35（防 GitHub 队列延迟/漏跑的补检）
+    - cron: '35 1 * * 1-5'
+
 permissions:
   contents: read
   pages: write
   id-token: write
+
 concurrency:
   group: margin-pages
   cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -22,33 +28,59 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - name: 准备目录并记录启动时间
+        shell: bash
+        run: |
+          mkdir -p data docs logs
+          {
+            echo "=== Workflow Start ==="
+            echo "UTC Time : $(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "BJ Time  : $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')"
+            echo "Event    : ${{ github.event_name }}"
+            echo "Run ID   : ${{ github.run_id }}"
+          } | tee -a logs/workflow.log
       - name: 获取两融数据（分页串行、请求间隔）
         shell: bash
         run: |
-          mkdir -p data docs
           set -o pipefail
-          python -u eastmoney_margin_5y_mergechatgpt.py --years 5 --output data/融资融券近五年合并分析.xlsx 2>&1 | tee run.log
+          python -u eastmoney_margin_5y_mergechatgpt.py --years 5 --output data/融资融券近五年合并分析.xlsx 2>&1 | tee -a logs/workflow.log run.log
       - name: 模块之间等待（低频顺序运行）
         run: sleep 20
       - name: 获取预设指数估值（每只指数串行间隔）
-        run: python valuation/fetch.py --config valuation/indexes.json --output data/valuation.json
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u valuation/fetch.py --config valuation/indexes.json --output data/valuation.json 2>&1 | tee -a logs/workflow.log
       - name: 模块之间等待（低频顺序运行）
         run: sleep 20
       - name: 获取巴菲特指标（接口全量一次）
-        run: python buffett/fetch.py --output data/buffett.json --csv data/buffett_indicator_data.csv --years 10
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u buffett/fetch.py --output data/buffett.json --csv data/buffett_indicator_data.csv --years 10 2>&1 | tee -a logs/workflow.log
       - name: 模块之间等待（低频顺序运行）
         run: sleep 20
       - name: 获取相对估值（九只指数串行、限流即停）
-        run: python relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12
-      - name: 生成四个数据页面与门户
+        shell: bash
         run: |
-          python build_site.py --input data/融资融券近五年合并分析.xlsx --output docs/margin.html
-          python valuation/build.py --input data/valuation.json --output docs/valuation.html
-          python buffett/build.py --input data/buffett.json --output docs/buffett.html
-          python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
-          python build_portal.py --input portal_template.html --output docs/index.html
+          set -o pipefail
+          python -u relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12 2>&1 | tee -a logs/workflow.log
+      - name: 生成四个数据页面与门户
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            python -u build_site.py --input data/融资融券近五年合并分析.xlsx --output docs/margin.html
+            python -u valuation/build.py --input data/valuation.json --output docs/valuation.html
+            python -u buffett/build.py --input data/buffett.json --output docs/buffett.html
+            python -u relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
+            python -u build_portal.py --input portal_template.html --output docs/index.html
+          } 2>&1 | tee -a logs/workflow.log
       - name: 检查数据计算、链接和页面
-        run: python -m unittest discover -s tests -v
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u -m unittest discover -s tests -v 2>&1 | tee -a logs/workflow.log
       - name: 上传数据与日志（90 天）
         if: always()
         uses: actions/upload-artifact@v4
@@ -61,6 +93,7 @@ jobs:
             data/valuation.json
             data/relative_valuation.json
             run.log
+            logs/workflow.log
           if-no-files-found: warn
           retention-days: 90
       - uses: actions/configure-pages@v5
