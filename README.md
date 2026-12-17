@@ -26,8 +26,9 @@
 
 - 数据快照：`risk_indicator/ratio_snapshot.csv`，2022-01-04—2026-12-16共1200个同日有效交易日；复制自经过验证的 `沪深300etf净资产占比/五年真实口径_2022-2026/五年完整图/data.csv`，完整保留每只ETF金额、沪深300收盘点位和流通市值分母。它是**截至2026-12-16的固定快照**，不是自动每天更新的来源。原始市值文件是用户提供的指数汇总值，不能独立复核每只历史成分股与上游汇总口径。
 - 计算：四只ETF的同日资产净值之和÷沪深300同日**流通市值**（年度CSV的 `float_mv`，单位人民币元）×100；绝不使用总市值或自由流通市值。全体有效日按比例从小到大排序，P10/P50/P90使用 `(N−1)×q` 的线性插值分位值，图中三条**固定水平参考线**；最新历史位置使用 `≤最新值` 的有效日占比。双轴右侧沪深300指数点位不能与左侧比例直接作高低比较。
-- 新模块构建：`python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html`，接着运行 `python build_portal.py`；运行日志写入 `risk_indicator/run.log`（被Git忽略，供本地排障）。自动化工作流只从版本化快照构建页面；要真正按日更新，需另行取得合法可靠、同日齐全的四只ETF和流通市值新数据，重新核验后替换快照并部署，不能因为其他模块更新就把本图日期标成今天。
-- 页面显示最新有效日、样本量、P10/P50/P90数值和历史位置；交互图用 ECharts，若CDN不可用仍保留页首数值。三条分位线仅描述历史分布，不构成买卖信号。
+- **每周半自动更新**：你在同花顺下载沪深300指数市值CSV（至少包含上次网站截止日及此后全部交易日），表头须为 `date,total_mv,float_mv,free_float_mv`，三列单位均为人民币**元**；脚本只用 `float_mv` 作分母。若同花顺实际导出为Excel或不同列名、单位，需先另存为上述CSV并明确换算、核验，切勿直接把表头改名假装单位为元。`risk_indicator/weekly_update.py` 全量检查原文件字段、日期、正数与三种市值大小关系，校对旧日期值未被改写；随后自动采集同日四只ETF清算份额、单位净值和沪深300点位，日期逐日完全对齐才生成本地新快照、P10/P50/P90及风险页。缺日、错日、重复或来源口径差异一律停下，不用自由流通市值和总市值代替。**脚本不会自行下载同花顺分母，也不会未经审阅自动提交/推送 GitHub**。你也可以每周直接把导出的文件发给我，我核对并更新。
+- 执行前先在本仓库根目录打开终端，先试运行：`python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only`。预演通过后运行 `python risk_indicator/weekly_update.py "你下载的市值文件.csv"`，只更新本机 `risk_indicator/ratio_snapshot.csv` 和 `docs/risk.html`；日志在 `risk_indicator/run.log`。先核对网站截至日期、分位值、文件差异，再按你的GitHub正常流程提交并推送**仅这两个文件**，等 Actions 的 `preview_push` 成功后再打开线上 `risk.html` 验证。默认不自动上传；若你的本机仓库已有Git提交署名和GitHub登录态，可在预演通过后首次运行时加 `--upload`，自动提交/推送仅风险CSV与网页；脚本不会替你设置Git署名，也不会修改无关文件。上传只证明GitHub收到代码，不代表Actions成功或网页已更新；打开线上页核验才能确认。若不熟悉Git配置，就每周把原始CSV发给我，由我核验后协助发布。年度CSV是你从同花顺导出的汇总值，公开展示/再发布条件仍以其许可为准。
+- 页面显示最新有效日、样本量、P10/P50/P90数值和历史位置；交互图用 ECharts，若CDN不可用仍保留页首数值。三条分位线仅描述历史分布，不构成买卖信号。用户尚无同花顺自动接口；不要绕开权限或声明网站已实现无须下载的全自动日更。
 
 ## 相对估值：数据、口径与当前限制
 
@@ -41,13 +42,13 @@
 
 这是公开仓库 `stone7805/Investment` 的本地工作副本。GitHub Pages 使用 Actions 发布生成的 `docs/`；每次修改须通过相关数据抓取、构建、测试和 `deploy-pages`，再以线上模块实际展示为准。不要上传用户附件原 ZIP（内含二进制依赖和旧样本）；保留 `.github/workflows/update.yml`、`relative_valuation/`、`tests/`、`docs/` 的路径，勿覆盖无关文件。
 
-本次将原“06 / 风险指标”预留入口改成可点击页面，不改动其余四个模块的既有功能。保留 `.github/workflows/update.yml` 作为唯一部署工作流；推送 main 中风险模块页面/构建器改动时，仅用已核验快照重建本模块和门户并部署（不重新请求其他数据源）。定时或手动运行仍按原顺序采集、测试全部模块并部署。首次提交的 `docs/` 是本地已核验的静态预览，必须以线上 Actions 部署成功且页面实际显示为最终上线证据。
+本次保留“06 / 风险指标”入口与其余模块功能。`.github/workflows/update.yml` 作为唯一部署工作流：推送本地已校验的风险快照和网页时，`preview_push` 构建并部署；定时/手动 Actions 仍更新其余模块，但风险指标仅重新验证版本库中**最后一次手动导入**的快照，不会伪造新交易日。线上以成功部署后实际显示的截至日期为准。
 
 操作步骤：
 
 1. 仓库 `Settings → Pages → Source` 保持 **GitHub Actions**。
 2. 在工作副本中审阅 `git diff` 和新增文件，按权限提交、推送到该仓库；若使用网页上传，仅上传本地工作副本中需要修改的源文件与 `docs/` 预览，保持 `.github` 等目录结构。
-3. 推送 main 的相关页面/风险模块文件时，检查 Actions 的 `preview_push` 和 `deploy-pages`（单 job 内）是否成功；定时/手动运行时则检查两融、估值、巴菲特指标、相对估值抓取及完整测试、`deploy` 成功。最后再访问原 Pages 地址与 `risk.html` 检查新入口、三条分位线和截至日期。风险指标是固定快照，日期不会因为其他模块更新而自动刷新。
+3. 每周先从同花顺下载覆盖上次截止日及所有新增日的CSV；在本机运行上述 `--check-only` 预演和正式生成命令，审阅本地两个变更文件后单独提交推送；`preview_push` 应重新验证风险快照并部署，随后打开 Pages 的 `risk.html` 比对最新日期、P10/P50/P90。其他模块的定时/手动更新不会在未收到同花顺CSV时擅自改变风险指标日期。
 4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV 和 `run.log`（90 天）。
 
 ## 低频顺序请求与限制
@@ -70,7 +71,11 @@ python build_site.py --input data/融资融券近五年合并分析.xlsx --outpu
 python valuation/build.py --input data/valuation.json --output docs/valuation.html
 python buffett/build.py --input data/buffett.json --output docs/buffett.html
 python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
-python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
+# 每周更新风险页：先检查，再生成本机文件；没有同花顺新文件时跳过这两行
+python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only
+python risk_indicator/weekly_update.py "你下载的市值文件.csv"
+# 可选：若不执行上一行的正式生成，可改为一次完成生成并推送：
+# python risk_indicator/weekly_update.py "你下载的市值文件.csv" --upload
 python build_portal.py --input portal_template.html --output docs/index.html
 python -m unittest discover -s tests -v
 ```
@@ -84,5 +89,5 @@ python -m unittest discover -s tests -v
 - `valuation/indexes.json`, `valuation/fetch.py`, `valuation/template.html`, `valuation/build.py`：白名单指数估值。
 - `buffett/buffett_indicator_china_original.py`, `buffett/fetch.py`, `buffett/template.html`, `buffett/build.py`：原稿备份、低频抓取、百分位计算和看板。
 - `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `upgrade_cache.py`, `template.html`, `build.py`：八指数五项分位、国债收益率顺序抓取/本地旧缓存升级及静态页。
-- `risk_indicator/ratio_snapshot.csv`, `build.py`, `template.html`, `docs/risk.html`：固定快照、分位计算、风险页构建和静态预览。
+- `risk_indicator/ratio_snapshot.csv`, `fetch_etf.py`, `weekly_update.py`, `build.py`, `template.html`, `docs/risk.html`：已保存历史、ETF同日采集、同花顺CSV每周手动导入与严检、分位计算、风险页和静态预览。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。

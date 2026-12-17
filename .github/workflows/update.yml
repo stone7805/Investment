@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 将已核验快照和新模块随 main 的页面改动直接发布，不再额外请求所有外部数据源。
+  # 手动上传同花顺市值文件后，本机脚本推送已校验快照；定时运行保留最后有效风险页。
   preview_push:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -40,8 +40,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: 校验快照并生成风险页及门户
+      - run: python -m pip install -r requirements.txt
+      - name: 校验已手动导入的同花顺流通市值快照并重建门户
+        shell: bash
         run: |
+          set -o pipefail
           python -m unittest tests.test_risk_indicator -v
           python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
           python build_portal.py --input portal_template.html --output docs/index.html
@@ -99,7 +102,7 @@ jobs:
         run: |
           set -o pipefail
           python -u relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12 2>&1 | tee -a logs/workflow.log
-      - name: 生成五个数据页面与门户
+      - name: 先生成其余四个模块页面
         shell: bash
         run: |
           set -o pipefail
@@ -108,9 +111,17 @@ jobs:
             python -u valuation/build.py --input data/valuation.json --output docs/valuation.html
             python -u buffett/build.py --input data/buffett.json --output docs/buffett.html
             python -u relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
-            python -u risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
-            python -u build_portal.py --input portal_template.html --output docs/index.html
           } 2>&1 | tee -a logs/workflow.log
+      - name: 复核已手动导入的风险指标历史快照
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html 2>&1 | tee -a logs/workflow.log
+      - name: 生成五模块门户
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u build_portal.py --input portal_template.html --output docs/index.html 2>&1 | tee -a logs/workflow.log
       - name: 检查数据计算、链接和页面
         shell: bash
         run: |
@@ -127,6 +138,7 @@ jobs:
             data/buffett_indicator_data.csv
             data/valuation.json
             data/relative_valuation.json
+            risk_indicator/run.log
             run.log
             logs/workflow.log
           if-no-files-found: warn
