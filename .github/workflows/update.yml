@@ -1,6 +1,16 @@
 name: 更新数据观察门户
 
 on:
+  # 本次上传已核验的静态预览时快速部署；定时/手动流程仍先抓取并重建全部模块。
+  push:
+    branches: [main]
+    paths:
+      - 'docs/index.html'
+      - 'docs/risk.html'
+      - 'risk_indicator/**'
+      - 'portal_template.html'
+      - 'build_portal.py'
+      - '.github/workflows/update.yml'
   workflow_dispatch:
   schedule:
     # UTC 01:15 = 北京时间工作日 09:15（主触发）
@@ -18,7 +28,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 将已核验快照和新模块随 main 的页面改动直接发布，不再额外请求所有外部数据源。
+  preview_push:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: 校验快照并生成风险页及门户
+        run: |
+          python -m unittest tests.test_risk_indicator -v
+          python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
+          python build_portal.py --input portal_template.html --output docs/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - uses: actions/deploy-pages@v4
+        id: deployment
   update:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -65,7 +99,7 @@ jobs:
         run: |
           set -o pipefail
           python -u relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12 2>&1 | tee -a logs/workflow.log
-      - name: 生成四个数据页面与门户
+      - name: 生成五个数据页面与门户
         shell: bash
         run: |
           set -o pipefail
@@ -74,6 +108,7 @@ jobs:
             python -u valuation/build.py --input data/valuation.json --output docs/valuation.html
             python -u buffett/build.py --input data/buffett.json --output docs/buffett.html
             python -u relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
+            python -u risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
             python -u build_portal.py --input portal_template.html --output docs/index.html
           } 2>&1 | tee -a logs/workflow.log
       - name: 检查数据计算、链接和页面

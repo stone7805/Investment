@@ -1,6 +1,6 @@
-# 数据观察｜两融、板块估值、相对估值与巴菲特指标
+# 数据观察｜两融、估值、巴菲特指标与ETF风险指标
 
-面向 GitHub Pages 的静态数据门户。首页依次进入 **两融观察**、**板块估值**、**相对估值**、**巴菲特指标**，并预留行业景气、风险指标和研究工具三个待开发模块。公开页面只展示已校验的数据；不是实时行情终端，也不构成投资建议。
+面向 GitHub Pages 的静态数据门户。首页依次进入 **两融观察**、**板块估值**、**相对估值**、**巴菲特指标**，风险指标模块已接入四只沪深300ETF占指数流通市值比例，另保留行业景气和研究工具待开发。公开页面只展示已校验的数据；不是实时行情终端，也不构成投资建议。
 
 ## 本次升级要点
 
@@ -10,7 +10,8 @@
 | 板块估值 | `docs/valuation.html` | AKShare 中证指数日频接口 `index_hist_csindex` | 预设代码检索、滚动 PE 趋势/分布/样本排名 |
 | 相对估值 | `docs/relative_valuation.html` | 韭圈儿 index-data（日频 PE/PB）+ 东方财富中国10年国债收益率 | 八指数五项近五年分位同表：自身 PE、PB，相对沪深300的 PE、PB，以及 ERP |
 | 巴菲特指标 | `docs/buffett.html` | AKShare/乐咕乐股 `stock_buffett_index_lg`；一次返回全历史 | A 股总市值/上年度名义 GDP、十年滚动百分位、三张交互图 |
-| 门户 | `docs/index.html` | 指向上述四个独立页面 | 模块入口及三个明确标为“待开发”的位置 |
+| 风险指标 | `docs/risk.html` | 交易所ETF份额×单位净值；用户提供的沪深300年度市值CSV的 `float_mv`（人民币元） | 五年占比双轴图、固定样本P10/P50/P90参考线与最新历史位置 |
+| 门户 | `docs/index.html` | 指向五个独立页面 | 五个模块入口及两个明确标为“待开发”的位置 |
 
 源程序 `buffett/buffett_indicator_china_original.py` 为用户上传稿，保留作口径参照；门户更新采用 `buffett/fetch.py` 与 `buffett/build.py`，不运行原脚本的 PNG 绘图逻辑。
 
@@ -20,6 +21,13 @@
 - 每个日期的十年百分位均以该日向前十个日历年（含首尾）的有效比率为样本，同值使用平均秩；有效样本少于 30 日时显示空白。接口目前只给出“日期、收盘价、总市值、GDP”，**没有原脚本描述的近十年百分位列**，故改为本地明确计算。
 - 接口中同一日期完全重复的记录只计一次，冲突日期、非正 GDP/市值、未来日期或非有限数会报错；源站连续超过 14 天未给出新日期也会暂停此次部署。本地实测 8 条完全相同的重复日期。数据日期和百分位样本数在页面中直接显示；不把页面构建日当数据日。
 - 股票市场与经济总量口径受源站修订影响，百分位只是历史位置，不代表统一的高低估阈值。
+
+## 风险指标：五年ETF占流通市值比例
+
+- 数据快照：`risk_indicator/ratio_snapshot.csv`，2022-01-04—2026-12-16共1200个同日有效交易日；复制自经过验证的 `沪深300etf净资产占比/五年真实口径_2022-2026/五年完整图/data.csv`，完整保留每只ETF金额、沪深300收盘点位和流通市值分母。它是**截至2026-12-16的固定快照**，不是自动每天更新的来源。原始市值文件是用户提供的指数汇总值，不能独立复核每只历史成分股与上游汇总口径。
+- 计算：四只ETF的同日资产净值之和÷沪深300同日**流通市值**（年度CSV的 `float_mv`，单位人民币元）×100；绝不使用总市值或自由流通市值。全体有效日按比例从小到大排序，P10/P50/P90使用 `(N−1)×q` 的线性插值分位值，图中三条**固定水平参考线**；最新历史位置使用 `≤最新值` 的有效日占比。双轴右侧沪深300指数点位不能与左侧比例直接作高低比较。
+- 新模块构建：`python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html`，接着运行 `python build_portal.py`；运行日志写入 `risk_indicator/run.log`（被Git忽略，供本地排障）。自动化工作流只从版本化快照构建页面；要真正按日更新，需另行取得合法可靠、同日齐全的四只ETF和流通市值新数据，重新核验后替换快照并部署，不能因为其他模块更新就把本图日期标成今天。
+- 页面显示最新有效日、样本量、P10/P50/P90数值和历史位置；交互图用 ECharts，若CDN不可用仍保留页首数值。三条分位线仅描述历史分布，不构成买卖信号。
 
 ## 相对估值：数据、口径与当前限制
 
@@ -33,13 +41,13 @@
 
 这是公开仓库 `stone7805/Investment` 的本地工作副本。GitHub Pages 使用 Actions 发布生成的 `docs/`；每次修改须通过相关数据抓取、构建、测试和 `deploy-pages`，再以线上模块实际展示为准。不要上传用户附件原 ZIP（内含二进制依赖和旧样本）；保留 `.github/workflows/update.yml`、`relative_valuation/`、`tests/`、`docs/` 的路径，勿覆盖无关文件。
 
-本次在现有门户首页增加第四个入口，不改动原两融页、板块估值页和巴菲特指标页的功能。保留 `.github/workflows/update.yml` 作为唯一部署工作流。首次提交的 `docs/` 是**本地校验用预览**（来源日期以页面标注为准），分享线上网址前请运行 Actions 并核实部署绿色。
+本次将原“06 / 风险指标”预留入口改成可点击页面，不改动其余四个模块的既有功能。保留 `.github/workflows/update.yml` 作为唯一部署工作流；推送 main 中风险模块页面/构建器改动时，仅用已核验快照重建本模块和门户并部署（不重新请求其他数据源）。定时或手动运行仍按原顺序采集、测试全部模块并部署。首次提交的 `docs/` 是本地已核验的静态预览，必须以线上 Actions 部署成功且页面实际显示为最终上线证据。
 
 操作步骤：
 
 1. 仓库 `Settings → Pages → Source` 保持 **GitHub Actions**。
 2. 在工作副本中审阅 `git diff` 和新增文件，按权限提交、推送到该仓库；若使用网页上传，仅上传本地工作副本中需要修改的源文件与 `docs/` 预览，保持 `.github` 等目录结构。
-3. `Actions → 更新数据观察门户 → Run workflow` 手动运行，检查“两融抓取”“指数估值抓取”“巴菲特指标抓取”“相对估值抓取”“27 项以上测试”和 `deploy-pages` 均成功，再访问原 Pages 地址。每日凌晨/早盘数据可滞后，以页面最新有效日期为准。
+3. 推送 main 的相关页面/风险模块文件时，检查 Actions 的 `preview_push` 和 `deploy-pages`（单 job 内）是否成功；定时/手动运行时则检查两融、估值、巴菲特指标、相对估值抓取及完整测试、`deploy` 成功。最后再访问原 Pages 地址与 `risk.html` 检查新入口、三条分位线和截至日期。风险指标是固定快照，日期不会因为其他模块更新而自动刷新。
 4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV 和 `run.log`（90 天）。
 
 ## 低频顺序请求与限制
@@ -62,6 +70,7 @@ python build_site.py --input data/融资融券近五年合并分析.xlsx --outpu
 python valuation/build.py --input data/valuation.json --output docs/valuation.html
 python buffett/build.py --input data/buffett.json --output docs/buffett.html
 python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
+python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
 python build_portal.py --input portal_template.html --output docs/index.html
 python -m unittest discover -s tests -v
 ```
@@ -75,4 +84,5 @@ python -m unittest discover -s tests -v
 - `valuation/indexes.json`, `valuation/fetch.py`, `valuation/template.html`, `valuation/build.py`：白名单指数估值。
 - `buffett/buffett_indicator_china_original.py`, `buffett/fetch.py`, `buffett/template.html`, `buffett/build.py`：原稿备份、低频抓取、百分位计算和看板。
 - `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `upgrade_cache.py`, `template.html`, `build.py`：八指数五项分位、国债收益率顺序抓取/本地旧缓存升级及静态页。
+- `risk_indicator/ratio_snapshot.csv`, `build.py`, `template.html`, `docs/risk.html`：固定快照、分位计算、风险页构建和静态预览。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。
