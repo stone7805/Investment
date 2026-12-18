@@ -41,6 +41,13 @@ class WeeklyRiskTests(unittest.TestCase):
         with market.open(encoding='utf-8-sig',newline='') as f:
             records=list(csv.DictReader(f))
         records[-1].update(total_mv='60749831577511.36',float_mv='48450770003200',free_float_mv='21660012642223.332')
+        # 夹具固定初始1200日，生产文件被每周增量更新后也不能改变测试口径。
+        rows[-1]['csi300_circulating_cap_yuan']='48450770003200.0'
+        rows[-1]['ratio_pct']=str(Decimal(rows[-1]['total_aum_yuan'])/Decimal('48450770003200')*100)
+        with target.open('w', encoding='utf-8-sig', newline='') as out:
+            writer = csv.DictWriter(out, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(rows)
         with market.open('w',encoding='utf-8-sig',newline='') as f:
             w=csv.DictWriter(f,fieldnames=['date','total_mv','float_mv','free_float_mv']);w.writeheader();w.writerows(records)
         return target,market
