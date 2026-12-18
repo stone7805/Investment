@@ -26,8 +26,8 @@
 
 - 数据快照：`risk_indicator/ratio_snapshot.csv`，2022-01-04—2026-12-16共1200个同日有效交易日；复制自经过验证的 `沪深300etf净资产占比/五年真实口径_2022-2026/五年完整图/data.csv`，完整保留每只ETF金额、沪深300收盘点位和流通市值分母。它是**截至2026-12-16的固定快照**，不是自动每天更新的来源。原始市值文件是用户提供的指数汇总值，不能独立复核每只历史成分股与上游汇总口径。
 - 计算：四只ETF的同日资产净值之和÷沪深300同日**流通市值**（年度CSV的 `float_mv`，单位人民币元）×100；绝不使用总市值或自由流通市值。全体有效日按比例从小到大排序，P10/P50/P90使用 `(N−1)×q` 的线性插值分位值，图中三条**固定水平参考线**；最新历史位置使用 `≤最新值` 的有效日占比。双轴右侧沪深300指数点位不能与左侧比例直接作高低比较。
-- **每周半自动更新**：你在同花顺下载沪深300指数市值CSV（至少包含上次网站截止日及此后全部交易日），表头须为 `date,total_mv,float_mv,free_float_mv`，三列单位均为人民币**元**；脚本只用 `float_mv` 作分母。若同花顺实际导出为Excel或不同列名、单位，需先另存为上述CSV并明确换算、核验，切勿直接把表头改名假装单位为元。`risk_indicator/weekly_update.py` 全量检查原文件字段、日期、正数与三种市值大小关系，校对旧日期值未被改写；随后自动采集同日四只ETF清算份额、单位净值和沪深300点位，日期逐日完全对齐才生成本地新快照、P10/P50/P90及风险页。缺日、错日、重复或来源口径差异一律停下，不用自由流通市值和总市值代替。**脚本不会自行下载同花顺分母，也不会未经审阅自动提交/推送 GitHub**。你也可以每周直接把导出的文件发给我，我核对并更新。
-- 执行前先在本仓库根目录打开终端，先试运行：`python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only`。预演通过后运行 `python risk_indicator/weekly_update.py "你下载的市值文件.csv"`，只更新本机 `risk_indicator/ratio_snapshot.csv` 和 `docs/risk.html`；日志在 `risk_indicator/run.log`。先核对网站截至日期、分位值、文件差异，再按你的GitHub正常流程提交并推送**仅这两个文件**，等 Actions 的 `preview_push` 成功后再打开线上 `risk.html` 验证。默认不自动上传；若你的本机仓库已有Git提交署名和GitHub登录态，可在预演通过后首次运行时加 `--upload`，自动提交/推送仅风险CSV与网页；脚本不会替你设置Git署名，也不会修改无关文件。上传只证明GitHub收到代码，不代表Actions成功或网页已更新；打开线上页核验才能确认。若不熟悉Git配置，就每周把原始CSV发给我，由我核验后协助发布。年度CSV是你从同花顺导出的汇总值，公开展示/再发布条件仍以其许可为准。
+- **每周半自动更新**：你在同花顺下载沪深300指数市值CSV（至少包含上次网站截止日及此后全部交易日），表头须为 `date,total_mv,float_mv,free_float_mv`，三列单位均为人民币**元**；脚本只用 `float_mv` 作分母。若同花顺实际导出为Excel或不同列名、单位，需先另存为上述CSV并明确换算、核验，切勿直接把表头改名假装单位为元。`risk_indicator/weekly_update.py` 全量检查原文件字段、日期、正数与三种市值大小关系；拿 `risk_indicator/market_cap_history.csv` 同日逐列对比已有历史：总市值、流通市值、自由流通市值的相对差异均≤0.1%时保留旧三列；任一列>0.1%则停下，需人工核实后用 `--confirm-revision-date YYYY-MM-DD` 显式放行该日期，届时三列同源修订、重算该日比例。随后自动采集同日四只ETF清算份额、单位净值和沪深300点位，日期逐日完全对齐才生成本地新快照、P10/P50/P90及风险页；今天的原始记录仍会验证，但不发布盘中日期。缺日、错日、重复或来源口径差异一律停下，不用自由流通市值和总市值代替。**脚本不会自行下载同花顺分母，也不会未经审阅自动提交/推送 GitHub**。你也可以每周直接把导出的文件发给我，我核对并更新。
+- 执行前先在本仓库根目录打开终端，先试运行：`python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only`。预演通过后运行 `python risk_indicator/weekly_update.py "你下载的市值文件.csv"`，只更新本机 `risk_indicator/ratio_snapshot.csv`、`risk_indicator/market_cap_history.csv` 和 `docs/risk.html`；日志在 `risk_indicator/run.log`。先核对网站截至日期、分位值、文件差异，再按你的GitHub正常流程提交并推送**仅这三份风险文件**，等 Actions 的 `preview_push` 成功后再打开线上 `risk.html` 验证。默认不自动上传；若你的本机仓库已有Git提交署名和GitHub登录态，可在预演通过后首次运行时加 `--upload`，自动提交/推送仅三份风险数据及网页文件；脚本不会替你设置Git署名，也不会修改无关文件。上传只证明GitHub收到代码，不代表Actions成功或网页已更新；打开线上页核验才能确认。若不熟悉Git配置，就每周把原始CSV发给我，由我核验后协助发布。年度CSV是你从同花顺导出的汇总值，公开展示/再发布条件仍以其许可为准。
 - 页面显示最新有效日、样本量、P10/P50/P90数值和历史位置；交互图用 ECharts，若CDN不可用仍保留页首数值。三条分位线仅描述历史分布，不构成买卖信号。用户尚无同花顺自动接口；不要绕开权限或声明网站已实现无须下载的全自动日更。
 
 ## 相对估值：数据、口径与当前限制
@@ -73,7 +73,8 @@ python buffett/build.py --input data/buffett.json --output docs/buffett.html
 python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
 # 每周更新风险页：先检查，再生成本机文件；没有同花顺新文件时跳过这两行
 python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only
-python risk_indicator/weekly_update.py "你下载的市值文件.csv"
+# 仅对你已核实、差异超过0.1%的历史日期增加 --confirm-revision-date
+python risk_indicator/weekly_update.py "你下载的市值文件.csv" --confirm-revision-date 2026-12-16
 # 可选：若不执行上一行的正式生成，可改为一次完成生成并推送：
 # python risk_indicator/weekly_update.py "你下载的市值文件.csv" --upload
 python build_portal.py --input portal_template.html --output docs/index.html
@@ -89,5 +90,5 @@ python -m unittest discover -s tests -v
 - `valuation/indexes.json`, `valuation/fetch.py`, `valuation/template.html`, `valuation/build.py`：白名单指数估值。
 - `buffett/buffett_indicator_china_original.py`, `buffett/fetch.py`, `buffett/template.html`, `buffett/build.py`：原稿备份、低频抓取、百分位计算和看板。
 - `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `upgrade_cache.py`, `template.html`, `build.py`：八指数五项分位、国债收益率顺序抓取/本地旧缓存升级及静态页。
-- `risk_indicator/ratio_snapshot.csv`, `fetch_etf.py`, `weekly_update.py`, `build.py`, `template.html`, `docs/risk.html`：已保存历史、ETF同日采集、同花顺CSV每周手动导入与严检、分位计算、风险页和静态预览。
+- `risk_indicator/ratio_snapshot.csv`, `market_cap_history.csv`, `fetch_etf.py`, `weekly_update.py`, `build.py`, `template.html`, `docs/risk.html`：已保存比例与三列市值历史、ETF同日采集、同花顺CSV每周手动导入和0.1%修订门禁、分位计算、风险页和静态预览。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。

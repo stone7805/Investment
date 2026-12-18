@@ -1,4 +1,5 @@
 import csv
+import io
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -29,7 +30,20 @@ class WeeklyRiskTests(unittest.TestCase):
             writer = csv.DictWriter(out, fieldnames=columns)
             writer.writeheader()
             writer.writerows(rows)
-        return target
+        market=Path(folder)/'history.csv'
+        with market.open('w',encoding='utf-8-sig',newline='') as f:
+            w=csv.DictWriter(f,fieldnames=['date','total_mv','float_mv','free_float_mv']);w.writeheader()
+            for r in rows:
+                cap=Decimal(r['csi300_circulating_cap_yuan'])
+                w.writerow({'date':r['date'],'total_mv':str(cap*Decimal('1.25')),
+                            'float_mv':str(cap),'free_float_mv':str(cap*Decimal('.45'))})
+        # 末行的三列应与用户已提供的原始历史一致。
+        with market.open(encoding='utf-8-sig',newline='') as f:
+            records=list(csv.DictReader(f))
+        records[-1].update(total_mv='60749831577511.36',float_mv='48450770003200',free_float_mv='21660012642223.332')
+        with market.open('w',encoding='utf-8-sig',newline='') as f:
+            w=csv.DictWriter(f,fieldnames=['date','total_mv','float_mv','free_float_mv']);w.writeheader();w.writerows(records)
+        return target,market
 
     def etf(self, *args, **kwargs):
         return [{'date':'2026-12-17','csi300_close':3992.54,
@@ -43,33 +57,55 @@ class WeeklyRiskTests(unittest.TestCase):
             self.market_file(f,['20261216,60749831577511.36,48450770003200,21660012642223.33\n',
                                 '20261217,62000000000000,49000000000000,24000000000000\n'])
             data=read_market_csv(f,today=TODAY)
-            self.assertEqual(data['2026-12-17'],Decimal('49000000000000'))
-            seed=self.fixed_seed(folder)
-            result=candidate_rows(seed,data,self.etf,today=TODAY)
-            self.assertEqual(result[1],1)
+            self.assertEqual(data['2026-12-17']['float_mv'],Decimal('49000000000000'))
+            seed,history=self.fixed_seed(folder)
+            result=candidate_rows(seed,data,self.etf,today=TODAY,history_path=history)
+            self.assertEqual(result[2],1)
             self.assertEqual(result[0][-1]['ratio_pct'],str(Decimal('500000000000')/Decimal('49000000000000')*100))
-            prepared=prepare(seed,f,assets_fetcher=self.etf,today=TODAY)
-            self.assertEqual(prepared[2],1)
-            self.assertEqual(prepared[3]['end'],'2026-12-17')
+            prepared=prepare(seed,f,assets_fetcher=self.etf,today=TODAY,history_path=history)
+            self.assertEqual(prepared[3],1)
+            self.assertEqual(prepared[5]['end'],'2026-12-17')
             self.assertEqual(load_snapshot(seed)['end'],'2026-12-16')
+
+    def test_threshold_all_three_columns_and_confirmed_revision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            f=Path(folder)/'market.csv'
+            seed,history=self.fixed_seed(folder)
+            self.market_file(f,[
+                '20261216,60991647023168.23,48674331105810,21784182193306.273\n',
+                '20261217,62000000000000,49000000000000,24000000000000\n'])
+            with self.assertRaisesRegex(ValueError,'超过0.1%'):
+                prepare(seed,f,assets_fetcher=self.etf,today=TODAY,history_path=history)
+            result=prepare(seed,f,assets_fetcher=self.etf,today=TODAY,history_path=history,
+                           confirmed_dates=frozenset({'2026-12-16'}))
+            self.assertEqual(result[3],1)
+            self.assertEqual(result[4],('2026-12-16',))
+            self.assertEqual(result[5]['end'],'2026-12-17')
+            with io.TextIOWrapper(io.BytesIO(result[0]),encoding='utf-8-sig',newline='') as stream:
+                saved=list(csv.DictReader(stream))
+            self.assertEqual(saved[-2]['csi300_circulating_cap_yuan'],'48674331105810')
+            self.assertEqual(saved[-1]['csi300_circulating_cap_yuan'],'49000000000000')
+            with io.TextIOWrapper(io.BytesIO(result[2]),encoding='utf-8-sig',newline='') as stream:
+                revised=list(csv.DictReader(stream))[-2]
+            self.assertEqual(revised['float_mv'],'48674331105810')
 
     def test_reject_invalid_and_incomplete(self):
         with tempfile.TemporaryDirectory() as folder:
             f=Path(folder)/'market.csv'
-            seed=self.fixed_seed(folder)
+            seed,history=self.fixed_seed(folder)
             base='20261216,60749831577511.36,48450770003200,21660012642223.33\n'
             cases=[('duplicate',base+base),('wrong cap',base.replace('48450770003200','48000000000000')),
                    ('free float in wrong column',base.replace('48450770003200','100')),
                    ('zero',base+'20261217,600,0,200\n'),('extra',base+'20261217,600,500,200,extra\n'),
-                   ('future',base+'20261222,600,500,200\n')]
+                   ('future',base+'20261223,600,500,200\n')]
             for name,lines in cases:
                 with self.subTest(name=name):
                     self.market_file(f,[lines])
                     with self.assertRaises(ValueError):
-                        prepare(seed,f,assets_fetcher=self.etf,today=TODAY)
+                        prepare(seed,f,assets_fetcher=self.etf,today=TODAY,history_path=history)
             self.market_file(f,[base+'20261218,62000000000000,49000000000000,24000000000000\n'])
             with self.assertRaisesRegex(ValueError,'日期不一致'):
-                prepare(seed,f,assets_fetcher=self.etf,today=TODAY)
+                prepare(seed,f,assets_fetcher=self.etf,today=TODAY,history_path=history)
 
 
 if __name__ == '__main__':
