@@ -14,8 +14,10 @@ SNAPSHOT = ROOT / "risk_indicator" / "ratio_snapshot.csv"
 class RiskIndicatorTests(unittest.TestCase):
     def test_snapshot_full_and_percentiles(self):
         data = load_snapshot(SNAPSHOT)
-        self.assertEqual((data["start"], data["end"], data["count"]),
-                         ("2022-01-04", "2026-12-16", 1200))
+        self.assertEqual(data["start"], "2022-01-04")
+        self.assertGreaterEqual(data["end"], "2026-12-16")
+        self.assertGreaterEqual(data["count"], 1200)
+        self.assertEqual(data["count"], len(data["rows"]))
         self.assertEqual(data["source_sha256"], hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest())
         values = sorted(row["ratio_pct"] for row in data["rows"])
         self.assertTrue(0 < data["p10"] < data["p50"] < data["p90"])
@@ -53,7 +55,7 @@ class RiskIndicatorTests(unittest.TestCase):
             self.assertIn('"p10":', html)
             self.assertIn('"p50":', html)
             self.assertIn('"p90":', html)
-            self.assertIn('"count":1200', html)
+            self.assertIn(f'"count":{payload["count"]}', html)
             self.assertIn('name:\'P10\'', html)
             self.assertNotIn("/*__RISK_DATA__*/{}", html)
             self.assertGreater(payload["p90"], payload["p10"])

@@ -32,9 +32,6 @@ jobs:
   preview_push:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,8 +49,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
-      - uses: actions/deploy-pages@v4
-        id: deployment
   update:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
@@ -149,7 +144,11 @@ jobs:
           path: docs
 
   deploy:
-    needs: update
+    needs: [preview_push, update]
+    if: >-
+      always() &&
+      ((github.event_name == 'push' && needs.preview_push.result == 'success') ||
+       (github.event_name != 'push' && needs.update.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
