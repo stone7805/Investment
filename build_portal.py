@@ -7,7 +7,7 @@ from pathlib import Path
 
 def build(source: Path, target: Path):
     text = source.read_text(encoding="utf-8")
-    for page in ("margin.html", "valuation.html", "relative_valuation.html", "buffett.html", "risk.html"):
+    for page in ("margin.html", "valuation.html", "relative_valuation.html", "buffett.html", "risk.html", "sentiment.html"):
         if f'href="{page}"' not in text or not (target.parent / page).is_file():
             raise ValueError(f"门户模块链接或页面缺失：{page}")
     target.parent.mkdir(parents=True, exist_ok=True)

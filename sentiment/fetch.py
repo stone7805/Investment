@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""恐慌贪心指标：每日收盘后抓取同花顺连涨/连跌快照，幂等追加 sentiment/snapshot.csv。
+
+口径说明
+--------
+- 主源：akshare stock_rank_lxsz_ths() / stock_rank_lxxd_ths()（同花顺技术选股当日快照）。
+  按“连涨天数/连跌天数”列分档计数：恰 3 / 4 / 5 天各一档；“3 天及以上”= 天数>=3 的全部行
+  （含 6 天以上尾部），因此合计恒 >= 三档之和，不得按相等断言。
+- 分母 total：优先取东方财富实时 A 股列表 ak.stock_zh_a_spot_em() 的行数（沪深京全部 A 股，
+  含停牌与上市新股）；失败时回退为 max(历史快照 total, 当日两榜去重股票数的下界估计)，
+  并在日志中写明所用口径。占比 = 家数 / total * 100，保留两位小数。
+- 上证指数 sh：ak.index_zh_a_hist(symbol="000001") 一次拉全区间，回填所有 sh 为空的历史日期；
+  失败再试 ak.stock_zh_index_daily(symbol="sh000001")。限速 sleep。
+- 备选源 --source legu：乐咕 market-style 接口，token=当日日期 ISO 字符串的 MD5
+  （与 akshare get_token_lg 同源实现）。字段名以线上为准，解析失败视为该源失败。
+- 安全语义：非交易日 / 未到收盘时间 → 打印提示后退出码 0，不修改快照；
+  全部数据源失败 → 打印警告后退出码 0（不阻断全站部署），不修改快照；
+  成功 → 原子写回（临时文件 + os.replace）。同日重跑覆盖该行，不产生重复。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import logging
+import math
+import os
+from pathlib import Path
+import tempfile
+import time
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+LOG = logging.getLogger("sentiment-fetch")
+COLUMNS = ["date", "total", "up3", "up4", "up5", "up3p",
+           "dn3", "dn4", "dn5", "dn3p", "sh"]
+BJ = ZoneInfo("Asia/Shanghai")
+CLOSE_HOUR, CLOSE_MINUTE = 15, 5  # 北京时间 15:05 之后才允许抓当日快照
+
+
+# ---------- 纯函数（可离线单测） ----------
+
+def bucket_counts(frame: pd.DataFrame, days_col: str) -> dict:
+    """对连涨/连跌天数列分档计数：恰 3/4/5 天与 >=3 天合计（含 6 天以上尾部）。"""
+    if days_col not in frame.columns:
+        raise ValueError(f"快照缺少列：{days_col}")
+    days = pd.to_numeric(frame[days_col], errors="coerce").dropna().astype(int)
+    return {
+        "n3": int((days == 3).sum()),
+        "n4": int((days == 4).sum()),
+        "n5": int((days == 5).sum()),
+        "n3p_count": int((days >= 3).sum()),
+    }
+
+
+def make_row(day: str, total: int, up: dict, dn: dict, sh: float | None) -> dict:
+    """由分档计数生成一行快照；占比保留两位小数，合计>=分项和。"""
+    if total <= 0:
+        raise ValueError("当日A股总数必须为正")
+    pct = lambda n: round(100.0 * n / total, 2)
+    row = {
+        "date": day, "total": int(total),
+        "up3": up["n3"], "up4": up["n4"], "up5": up["n5"], "up3p": pct(up["n3p_count"]),
+        "dn3": dn["n3"], "dn4": dn["n4"], "dn5": dn["n5"], "dn3p": pct(dn["n3p_count"]),
+        "sh": round(float(sh), 2) if sh is not None else "",
+    }
+    for key, cnt in (("up3p", up["n3p_count"]), ("dn3p", dn["n3p_count"])):
+        parts = row[key[:2] + "3"] + row[key[:2] + "4"] + row[key[:2] + "5"]
+        if cnt < parts:
+            raise ValueError(f"{key} 合计小于分项之和，源数据异常")
+    return row
+
+
+def append_row(csv_path: Path, row: dict) -> str:
+    """幂等追加：同日期覆盖、否则按日期有序插入；原子写回。返回 'replaced'/'appended'。"""
+    rows: list[dict] = []
+    if csv_path.exists():
+        rows = read_rows(csv_path)
+    action = "appended"
+    for i, old in enumerate(rows):
+        if old["date"] == row["date"]:
+            merged = dict(old)
+            merged.update({k: v for k, v in row.items() if v != ""})
+            if row.get("sh") in ("", None) and old.get("sh"):
+                merged["sh"] = old["sh"]  # 新行无指数时保留旧回填值
+            rows[i] = merged
+            action = "replaced"
+            break
+    else:
+        if rows and row["date"] <= rows[-1]["date"]:
+            raise ValueError(f"新日期 {row['date']} 不晚于快照末日 {rows[-1]['date']}，拒绝乱序追加")
+        rows.append(row)
+    atomic_write_rows(csv_path, rows)
+    return action
+
+
+def read_rows(csv_path: Path) -> list[dict]:
+    df = pd.read_csv(csv_path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    missing = set(COLUMNS) - set(df.columns)
+    if missing:
+        raise ValueError(f"快照缺少列：{sorted(missing)}")
+    return df[COLUMNS].to_dict("records")
+
+
+def atomic_write_rows(csv_path: Path, rows: list[dict]) -> None:
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(csv_path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            import csv as _csv
+            w = _csv.DictWriter(f, fieldnames=COLUMNS)
+            w.writeheader()
+            w.writerows(rows)
+        os.replace(tmp, csv_path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def backfill_sh(rows: list[dict], closes: dict[str, float]) -> int:
+    """用 {date: close} 回填所有 sh 为空的行，返回回填条数。"""
+    n = 0
+    for r in rows:
+        if (r.get("sh") in ("", None)) and r["date"] in closes:
+            r["sh"] = f"{closes[r['date']]:.2f}"
+            n += 1
+    return n
+
+
+def legu_token(day: date | None = None) -> str:
+    """乐咕 token：当日日期 ISO 字符串的 MD5（与 akshare get_token_lg 同源）。"""
+    day = day or datetime.now(BJ).date()
+    return hashlib.md5(day.isoformat().encode("utf-8")).hexdigest()
+
+
+# ---------- 网络部分（CI 运行；本地仅语法检查/单测 mock） ----------
+
+def fetch_ths_snapshot() -> tuple[dict, dict]:
+    import akshare as ak
+    up_df = ak.stock_rank_lxsz_ths()
+    time.sleep(3)
+    dn_df = ak.stock_rank_lxxd_ths()
+    return bucket_counts(up_df, "连涨天数"), bucket_counts(dn_df, "连跌天数")
+
+
+def fetch_total_a() -> tuple[int, str]:
+    """东财实时列表行数作为当日A股总数；失败抛出由调用方回退。"""
+    import akshare as ak
+    spot = ak.stock_zh_a_spot_em()
+    n = int(len(spot))
+    if n < 4000:
+        raise ValueError(f"东财实时列表仅 {n} 行，疑似不完整")
+    return n, "东方财富实时A股列表行数(stock_zh_a_spot_em)"
+
+
+def fetch_sh_closes(start: str, end: str) -> dict[str, float]:
+    import akshare as ak
+    try:
+        hist = ak.index_zh_a_hist(symbol="000001", period="daily",
+                                  start_date=start.replace("-", ""),
+                                  end_date=end.replace("-", ""))
+        dates = pd.to_datetime(hist["日期"]).dt.strftime("%Y-%m-%d")
+        return dict(zip(dates, pd.to_numeric(hist["收盘"]).astype(float)))
+    except Exception as exc:
+        LOG.warning("index_zh_a_hist 失败：%s；改用 stock_zh_index_daily", exc)
+        time.sleep(5)
+        daily = ak.stock_zh_index_daily(symbol="sh000001")
+        dates = pd.to_datetime(daily["date"]).dt.strftime("%Y-%m-%d")
+        closes = pd.to_numeric(daily["close"]).astype(float)
+        return {d: c for d, c in zip(dates, closes) if start <= d <= end}
+
+
+def fetch_legu_snapshot() -> tuple[dict, dict, int | None]:
+    """备选：乐咕 market-style 接口。字段名若与预期不符则抛错（视为源失败）。"""
+    import requests
+    token = legu_token()
+    url = "https://legulegu.com/api/stockdata/market-style"
+    r = requests.get(url, params={"token": token}, timeout=30,
+                     headers={"User-Agent": "Mozilla/5.0"})
+    r.raise_for_status()
+    data = r.json()
+    items = data.get("data") or data.get("list") or []
+    if not items:
+        raise ValueError("乐咕接口无数据")
+    last = items[-1] if isinstance(items, list) else items
+    up = {"n3": int(last["up3"]), "n4": int(last["up4"]),
+          "n5": int(last["up5"]), "n3p_count": int(last["up3plus"])}
+    dn = {"n3": int(last["down3"]), "n4": int(last["down4"]),
+          "n5": int(last["down5"]), "n3p_count": int(last["down3plus"])}
+    total = int(last["total"]) if "total" in last else None
+    return up, dn, total
+
+
+def run(csv_path: Path, source: str = "ths", force: bool = False,
+        now: datetime | None = None) -> int:
+    now = now or datetime.now(BJ)
+    today = now.date()
+    if not force:
+        if today.weekday() >= 5:
+            LOG.info("今日为周末（%s），非交易日，跳过。", today)
+            return 0
+        if (now.hour, now.minute) < (CLOSE_HOUR, CLOSE_MINUTE):
+            LOG.info("北京时间 %s 尚未收盘（需 15:05 后），跳过。", now.strftime("%H:%M"))
+            return 0
+    day = today.isoformat()
+    up = dn = None
+    total = None
+    total_note = ""
+    try:
+        if source == "legu":
+            up, dn, total = fetch_legu_snapshot()
+            total_note = "乐咕接口total字段"
+        else:
+            up, dn = fetch_ths_snapshot()
+    except Exception as exc:
+        LOG.warning("主源(%s)失败：%s", source, exc)
+        if source != "legu":
+            try:
+                time.sleep(5)
+                up, dn, total = fetch_legu_snapshot()
+                total_note = "乐咕接口total字段(备选)"
+            except Exception as exc2:
+                LOG.warning("备选源 legu 也失败：%s", exc2)
+    if up is None or dn is None:
+        LOG.warning("全部数据源失败：不修改快照，退出码 0（不阻断部署）。")
+        return 0
+    if total is None:
+        try:
+            total, total_note = fetch_total_a()
+        except Exception as exc:
+            LOG.warning("东财总数获取失败：%s；回退用历史末日 total（口径：沿用上一交易日A股总数）", exc)
+            rows = read_rows(csv_path) if csv_path.exists() else []
+            if not rows:
+                LOG.warning("无历史 total 可回退，放弃本次写入。")
+                return 0
+            total = int(rows[-1]["total"])
+            total_note = "回退：沿用快照末日A股总数"
+    LOG.info("分母口径：%s，total=%d", total_note, total)
+    sh = None
+    try:
+        time.sleep(3)
+        closes = fetch_sh_closes("2024-01-01", day)
+        sh = closes.get(day)
+    except Exception as exc:
+        LOG.warning("上证指数获取失败：%s；sh 留空待下次回填", exc)
+        closes = {}
+    row = make_row(day, total, up, dn, sh)
+    rows = read_rows(csv_path) if csv_path.exists() else []
+    n = backfill_sh(rows, closes)
+    if n:
+        LOG.info("回填历史上证指数 %d 条", n)
+    # 先写回填后的历史，再幂等追加当日（append_row 内部再次读取并原子写回）
+    if n:
+        atomic_write_rows(csv_path, rows)
+    action = append_row(csv_path, row)
+    LOG.info("快照已%s：%s up3p=%.2f%% dn3p=%.2f%%", action, day, row["up3p"], row["dn3p"])
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="恐慌贪心指标每日快照抓取")
+    parser.add_argument("--csv", type=Path,
+                        default=Path(__file__).resolve().parent / "snapshot.csv")
+    parser.add_argument("--source", choices=["ths", "legu"], default="ths")
+    parser.add_argument("--force", action="store_true",
+                        help="跳过交易日/收盘时间检查（调试用）")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        return run(args.csv, source=args.source, force=args.force)
+    except Exception:
+        LOG.exception("抓取异常：不修改快照，退出码 0（不阻断部署）")
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

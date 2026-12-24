@@ -7,7 +7,9 @@ on:
     paths:
       - 'docs/index.html'
       - 'docs/risk.html'
+      - 'docs/sentiment.html'
       - 'risk_indicator/**'
+      - 'sentiment/**'
       - 'portal_template.html'
       - 'build_portal.py'
       - '.github/workflows/update.yml'
@@ -17,6 +19,8 @@ on:
     - cron: '15 1 * * 1-5'
     # UTC 01:35 = 北京时间工作日 09:35（防 GitHub 队列延迟/漏跑的补检）
     - cron: '35 1 * * 1-5'
+    # UTC 07:30 = 北京时间工作日 15:30（收盘后抓取恐慌贪心当日快照）
+    - cron: '30 7 * * 1-5'
 
 permissions:
   contents: read
@@ -112,7 +116,20 @@ jobs:
         run: |
           set -o pipefail
           python -u risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html 2>&1 | tee -a logs/workflow.log
-      - name: 生成五模块门户
+      - name: 抓取恐慌贪心当日快照（失败不阻断）
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u sentiment/fetch.py --csv sentiment/snapshot.csv 2>&1 | tee -a logs/workflow.log
+      - name: 模块之间等待（低频顺序运行）
+        run: sleep 10
+      - name: 构建恐慌贪心页面
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u sentiment/build.py --input sentiment/snapshot.csv --output docs/sentiment.html 2>&1 | tee -a logs/workflow.log
+      - name: 生成六模块门户
         shell: bash
         run: |
           set -o pipefail
@@ -133,6 +150,7 @@ jobs:
             data/buffett_indicator_data.csv
             data/valuation.json
             data/relative_valuation.json
+            sentiment/snapshot.csv
             risk_indicator/run.log
             run.log
             logs/workflow.log
