@@ -104,7 +104,8 @@ class FetchTests(unittest.TestCase):
                             side_effect=RuntimeError("net down")), \
                  mock.patch("sentiment.fetch.fetch_legu_snapshot",
                             side_effect=RuntimeError("net down")), \
-                 mock.patch("sentiment.fetch.time.sleep"):
+                 mock.patch("sentiment.fetch.time.sleep"), \
+                 mock.patch.dict("os.environ", {"GITHUB_ACTIONS": ""}):
                 self.assertEqual(run(path, now=after_close), 0)
             self.assertFalse(path.exists())
 
@@ -134,6 +135,7 @@ class FetchTests(unittest.TestCase):
                             side_effect=RuntimeError("net down")), \
                  mock.patch("sentiment.fetch.fetch_legu_snapshot",
                             side_effect=RuntimeError("net down")), \
+                 mock.patch("sentiment.fetch.time.sleep"), \
                  mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
                 self.assertEqual(run(path, now=after_close), 1)
             self.assertFalse(path.exists())

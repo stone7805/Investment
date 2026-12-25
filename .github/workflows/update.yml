@@ -69,6 +69,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -163,7 +164,8 @@ jobs:
           fi
           BJ_STAMP=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M')
           git commit -m "chore: 自动更新数据门户与每日快照 (${BJ_STAMP} CST) [skip ci]"
-          git pull --rebase --autostash origin main
+          git fetch origin main
+          git rebase origin/main
           git push origin HEAD:main
           echo "已将最新 docs/ 与 sentiment/snapshot.csv 推送回 main 分支。" | tee -a logs/workflow.log
       - name: 上传数据与日志（90 天）
