@@ -159,6 +159,23 @@ class FetchTests(unittest.TestCase):
             self.assertEqual(rows[0]["total"], "5300")
             self.assertEqual(rows[0]["sh"], "3300.0")
 
+    def test_run_skips_holiday_when_sh_missing_today(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "snapshot.csv"
+            bj = ZoneInfo("Asia/Shanghai")
+            holiday = datetime(2026, 10, 1, 15, 30, tzinfo=bj)  # 周四法定节假日
+            up, dn = synth_frames()
+            with mock.patch("sentiment.fetch.fetch_ths_snapshot",
+                            return_value=(bucket_counts(up, "连涨天数"),
+                                          bucket_counts(dn, "连跌天数"))), \
+                 mock.patch("sentiment.fetch.fetch_total_a",
+                            return_value=(5300, "mock东财")), \
+                 mock.patch("sentiment.fetch.fetch_sh_closes",
+                            return_value={"2026-09-30": 3300.0}), \
+                 mock.patch("sentiment.fetch.time.sleep"):
+                self.assertEqual(run(path, now=holiday), 0)
+            self.assertFalse(path.exists())
+
 
 class BuildTests(unittest.TestCase):
     def test_repo_snapshot_shape(self):
