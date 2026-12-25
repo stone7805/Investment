@@ -137,39 +137,147 @@ def legu_token(day: date | None = None) -> str:
 
 # ---------- 网络部分（CI 运行；本地仅语法检查/单测 mock） ----------
 
+def _hard_timeout(seconds: float):
+    """Windows 兼容的硬超时装饰器：守护线程执行，超时抛 TimeoutError。
+    防止 akshare/requests 内部无限重试导致 CI 步骤挂死。"""
+    import functools
+    import threading
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*a, **kw):
+            box = {}
+
+            def work():
+                try:
+                    box["v"] = fn(*a, **kw)
+                except BaseException as exc:  # noqa: BLE001
+                    box["e"] = exc
+
+            t = threading.Thread(target=work, daemon=True)
+            t.start()
+            t.join(seconds)
+            if t.is_alive():
+                raise TimeoutError(f"{fn.__name__} 超过 {seconds:.0f}s 未返回（网络挂起），放弃")
+            if "e" in box:
+                raise box["e"]
+            return box["v"]
+
+        return wrapper
+
+    return deco
+
+
+def fetch_ths_direct() -> tuple[dict, dict]:
+    """同花顺 ajax 分页直连（不依赖 ths.js/py_mini_racer，requests 带超时）。
+    按 page_info 总页数翻完；解析失败抛错交由上层降级。"""
+    import io
+    import re
+    import requests
+
+    sess = requests.Session()
+    sess.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Referer": "https://data.10jqka.com.cn/",
+    })
+
+    def grab(kind: str, days_col: str) -> dict:
+        frames = []
+        page, total_page = 1, 1
+        while page <= total_page:
+            url = (f"https://data.10jqka.com.cn/rank/{kind}/board/ALL/field/lxts/"
+                   f"order/desc/page/{page}/ajax/1/free/1/")
+            r = sess.get(url, timeout=(10, 20))
+            r.raise_for_status()
+            r.encoding = "gbk"
+            m = re.search(r'class="page_info"[^>]*>\s*\d+\s*/\s*(\d+)', r.text)
+            if m:
+                total_page = int(m.group(1))
+            dfs = pd.read_html(io.StringIO(r.text), converters={"股票代码": str})
+            if not dfs:
+                raise ValueError(f"{kind} 第{page}页无表格（可能被反爬拦截）")
+            frames.append(dfs[0])
+            page += 1
+            time.sleep(1.5)
+        frame = pd.concat(frames, ignore_index=True)
+        return bucket_counts(frame, days_col)
+
+    up = grab("lxsz", "连涨天数")
+    time.sleep(2)
+    dn = grab("lxxd", "连跌天数")
+    return up, dn
+
+
 def fetch_ths_snapshot() -> tuple[dict, dict]:
-    import akshare as ak
-    up_df = ak.stock_rank_lxsz_ths()
-    time.sleep(3)
-    dn_df = ak.stock_rank_lxxd_ths()
-    return bucket_counts(up_df, "连涨天数"), bucket_counts(dn_df, "连跌天数")
+    """主源：先试直连（120s硬超时），失败降级 akshare 封装（150s硬超时）。"""
+    try:
+        return _hard_timeout(120)(fetch_ths_direct)()
+    except Exception as exc:
+        LOG.warning("同花顺直连失败：%s；降级 akshare 封装", exc)
+
+    def via_akshare():
+        import akshare as ak
+        up_df = ak.stock_rank_lxsz_ths()
+        time.sleep(3)
+        dn_df = ak.stock_rank_lxxd_ths()
+        return bucket_counts(up_df, "连涨天数"), bucket_counts(dn_df, "连跌天数")
+
+    return _hard_timeout(150)(via_akshare)()
 
 
 def fetch_total_a() -> tuple[int, str]:
-    """东财实时列表行数作为当日A股总数；失败抛出由调用方回退。"""
-    import akshare as ak
-    spot = ak.stock_zh_a_spot_em()
-    n = int(len(spot))
-    if n < 4000:
-        raise ValueError(f"东财实时列表仅 {n} 行，疑似不完整")
-    return n, "东方财富实时A股列表行数(stock_zh_a_spot_em)"
+    """东财实时列表行数作为当日A股总数；失败抛出由调用方回退。硬超时90s。"""
+    def work():
+        import akshare as ak
+        spot = ak.stock_zh_a_spot_em()
+        n = int(len(spot))
+        if n < 4000:
+            raise ValueError(f"东财实时列表仅 {n} 行，疑似不完整")
+        return n, "东方财富实时A股列表行数(stock_zh_a_spot_em)"
+    return _hard_timeout(90)(work)()
 
 
 def fetch_sh_closes(start: str, end: str) -> dict[str, float]:
-    import akshare as ak
+    """上证指数收盘价：优先腾讯K线直连（requests带超时），失败降级akshare。"""
+    import re
+    import requests
+
+    def tencent():
+        url = ("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+               f"?param=sh000001,day,{start},{end},800,qfq")
+        r = requests.get(url, timeout=(10, 20),
+                         headers={"User-Agent": "Mozilla/5.0"})
+        r.raise_for_status()
+        rows = re.findall(
+            r'\["(20\d\d-\d\d-\d\d)","([\d.]+)","([\d.]+)","([\d.]+)","([\d.]+)"',
+            r.text)
+        if not rows:
+            raise ValueError("腾讯K线接口无数据")
+        return {d: float(c) for d, o, c, h, l in rows if start <= d <= end}
+
     try:
-        hist = ak.index_zh_a_hist(symbol="000001", period="daily",
-                                  start_date=start.replace("-", ""),
-                                  end_date=end.replace("-", ""))
-        dates = pd.to_datetime(hist["日期"]).dt.strftime("%Y-%m-%d")
-        return dict(zip(dates, pd.to_numeric(hist["收盘"]).astype(float)))
+        return _hard_timeout(60)(tencent)()
     except Exception as exc:
-        LOG.warning("index_zh_a_hist 失败：%s；改用 stock_zh_index_daily", exc)
-        time.sleep(5)
-        daily = ak.stock_zh_index_daily(symbol="sh000001")
-        dates = pd.to_datetime(daily["date"]).dt.strftime("%Y-%m-%d")
-        closes = pd.to_numeric(daily["close"]).astype(float)
-        return {d: c for d, c in zip(dates, closes) if start <= d <= end}
+        LOG.warning("腾讯K线失败：%s；改用 akshare", exc)
+
+    def via_akshare():
+        import akshare as ak
+        try:
+            hist = ak.index_zh_a_hist(symbol="000001", period="daily",
+                                      start_date=start.replace("-", ""),
+                                      end_date=end.replace("-", ""))
+            dates = pd.to_datetime(hist["日期"]).dt.strftime("%Y-%m-%d")
+            return dict(zip(dates, pd.to_numeric(hist["收盘"]).astype(float)))
+        except Exception as exc:
+            LOG.warning("index_zh_a_hist 失败：%s；改用 stock_zh_index_daily", exc)
+            time.sleep(5)
+            daily = ak.stock_zh_index_daily(symbol="sh000001")
+            dates = pd.to_datetime(daily["date"]).dt.strftime("%Y-%m-%d")
+            closes = pd.to_numeric(daily["close"]).astype(float)
+            return {d: c for d, c in zip(dates, closes) if start <= d <= end}
+
+    return _hard_timeout(120)(via_akshare)()
 
 
 def fetch_legu_snapshot() -> tuple[dict, dict, int | None]:
@@ -224,7 +332,12 @@ def run(csv_path: Path, source: str = "ths", force: bool = False,
             except Exception as exc2:
                 LOG.warning("备选源 legu 也失败：%s", exc2)
     if up is None or dn is None:
-        LOG.warning("全部数据源失败：不修改快照，退出码 0（不阻断部署）。")
+        LOG.warning("全部数据源失败：不修改快照。")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # CI 中显式失败（步骤 continue-on-error 兜底，不阻断全站），
+            # 让 Actions 页面可见警示，避免静默缺数。
+            LOG.error("CI 环境：以非零退出码标记本次抓取失败。")
+            return 1
         return 0
     if total is None:
         try:

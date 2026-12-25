@@ -108,6 +108,36 @@ class FetchTests(unittest.TestCase):
                 self.assertEqual(run(path, now=after_close), 0)
             self.assertFalse(path.exists())
 
+    def test_hard_timeout_raises(self):
+        from sentiment.fetch import _hard_timeout
+        import time as _t
+
+        @_hard_timeout(0.2)
+        def slow():
+            _t.sleep(2)
+            return 1
+
+        with self.assertRaises(TimeoutError):
+            slow()
+
+        @_hard_timeout(2)
+        def fast():
+            return 42
+
+        self.assertEqual(fast(), 42)
+
+    def test_run_ci_fail_returns_nonzero(self):
+        after_close = datetime(2026, 12, 24, 15, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.csv"
+            with mock.patch("sentiment.fetch.fetch_ths_snapshot",
+                            side_effect=RuntimeError("net down")), \
+                 mock.patch("sentiment.fetch.fetch_legu_snapshot",
+                            side_effect=RuntimeError("net down")), \
+                 mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
+                self.assertEqual(run(path, now=after_close), 1)
+            self.assertFalse(path.exists())
+
     def test_run_mock_success_appends(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "snapshot.csv"
