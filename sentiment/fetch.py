@@ -223,24 +223,33 @@ def fetch_ths_direct() -> tuple[dict, dict]:
                 "Referer": referer,
                 "X-Requested-With": "XMLHttpRequest",
             }
+            req_kw: dict = {"headers": headers, "timeout": 20 if use_cffi else (10, 20)}
             if next_v is not None:
                 v_code = next_v()
-                headers["Cookie"] = f"v={v_code}"
                 headers["hexin-v"] = v_code
-            r = sess.get(url, headers=headers, timeout=20 if use_cffi else (10, 20))
-            if getattr(r, "status_code", 200) == 401:
-                raise ValueError(f"{kind} ajax 401（hexin-v cookie 校验未通过）")
-            r.raise_for_status()
+                req_kw["cookies"] = {"v": v_code}
+            r = sess.get(url, **req_kw)
+            status = getattr(r, "status_code", 200)
             raw = getattr(r, "content", None)
             html = (raw.decode("gb18030", errors="replace")
                     if isinstance(raw, (bytes, bytearray)) else r.text)
+            snippet = " ".join(html[:160].split())
+            if status == 401:
+                raise ValueError(f"{kind} ajax 401（hexin-v 校验未通过，body={snippet!r}）")
+            if status >= 400:
+                raise ValueError(f"{kind} ajax HTTP {status}（body={snippet!r}）")
             if page == 1:
                 m = re.search(r'class="page_info"[^>]*>\s*\d+\s*/\s*(\d+)', html)
                 if m:
                     total_page = int(m.group(1))
-            dfs = pd.read_html(io.StringIO(html), converters={"股票代码": str})
+            try:
+                dfs = pd.read_html(io.StringIO(html), converters={"股票代码": str})
+            except ValueError as exc:
+                raise ValueError(
+                    f"{kind} 第{page}页解析表格失败({exc}, HTTP {status}, body={snippet!r})"
+                ) from exc
             if not dfs:
-                raise ValueError(f"{kind} 第{page}页无表格（可能被反爬拦截）")
+                raise ValueError(f"{kind} 第{page}页无表格（HTTP {status}, body={snippet!r}）")
             frames.append(dfs[0])
             page += 1
             if page <= total_page:
@@ -257,10 +266,12 @@ def fetch_ths_direct() -> tuple[dict, dict]:
 def fetch_ths_snapshot() -> tuple[dict, dict]:
     """主源：先试 HTTPS+hexin-v 直连（180s硬超时），失败降级 akshare 封装（180s硬超时）。
     akshare 内部用 http:// 明文请求会被同花顺拒绝（No tables found），
-    降级前把 requests 的 http URL 自动升级为 https。"""
+    降级前把 requests 的 http URL 自动升级为 https 并修正 gb18030 编码。"""
+    direct_exc = None
     try:
         return _hard_timeout(180)(fetch_ths_direct)()
     except Exception as exc:
+        direct_exc = exc
         LOG.warning("同花顺直连失败：%s；降级 akshare 封装", exc)
 
     def via_akshare():
@@ -271,7 +282,11 @@ def fetch_ths_snapshot() -> tuple[dict, dict]:
             if isinstance(url, str) and url.startswith("http://data.10jqka.com.cn"):
                 url = "https://" + url[len("http://"):]
             kw.setdefault("timeout", 30)
-            return _orig(self, method, url, *a, **kw)
+            resp = _orig(self, method, url, *a, **kw)
+            if (isinstance(url, str) and "10jqka.com.cn" in url
+                    and (resp.encoding or "").lower() in ("", "iso-8859-1", "latin-1")):
+                resp.encoding = "gb18030"
+            return resp
 
         _rq.sessions.Session.request = _https_patch
         try:
@@ -283,7 +298,10 @@ def fetch_ths_snapshot() -> tuple[dict, dict]:
         finally:
             _rq.sessions.Session.request = _orig
 
-    return _hard_timeout(180)(via_akshare)()
+    try:
+        return _hard_timeout(180)(via_akshare)()
+    except Exception as ak_exc:
+        raise RuntimeError(f"direct={direct_exc}; akshare={ak_exc}") from ak_exc
 
 
 def fetch_total_a() -> tuple[int, str]:
@@ -341,39 +359,67 @@ def fetch_sh_closes(start: str, end: str) -> dict[str, float]:
 
 
 def fetch_legu_snapshot() -> tuple[dict, dict, int | None]:
-    """备选：乐咕 market-style 接口（路径 stock-data，需 indexCode=1 及 CSRF/Cookie）。
+    """备选：乐咕 market-style 接口（需 indexCode=1 及 CSRF/Cookie）。
     字段名若与预期不符则抛错（视为源失败）。硬超时60s。"""
     def work():
+        import re
         import requests
         token = legu_token()
         page_url = "https://legulegu.com/stockdata/market-style?indexCode=1"
-        url = "https://legulegu.com/api/stock-data/market-style"
-        req_kw: dict = {
-            "headers": {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "Referer": page_url,
-            },
-        }
+        sess = requests.Session()
+        sess.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Referer": page_url,
+        })
+        candidates = [
+            "https://legulegu.com/api/stock-data/market-style",
+            "https://legulegu.com/api/stockdata/market-style",
+        ]
         try:
-            from akshare.stock.valuation.stock_a_indicator import get_cookie_csrf
-            csrf_kw = get_cookie_csrf(url=page_url)
-            req_kw["cookies"] = csrf_kw.get("cookies")
-            req_kw["headers"].update(csrf_kw.get("headers") or {})
+            page = sess.get(page_url, timeout=20)
+            if page.ok:
+                m_csrf = re.search(r'<meta[^>]+name=["\']_csrf["\'][^>]+content=["\']([^"\']+)["\']', page.text)
+                if m_csrf:
+                    sess.headers["X-CSRF-Token"] = m_csrf.group(1)
+                for found in re.findall(r'(/api/[a-zA-Z0-9_/-]*market-style[a-zA-Z0-9_/-]*)', page.text):
+                    full = f"https://legulegu.com{found}"
+                    if full not in candidates:
+                        candidates.insert(0, full)
         except Exception as exc:
-            LOG.warning("乐咕 CSRF 获取失败（%s），尝试直连", exc)
-        r = requests.get(url, params={"indexCode": 1, "token": token}, timeout=30, **req_kw)
-        r.raise_for_status()
-        data = r.json()
-        items = data.get("data") or data.get("list") or []
-        if not items:
-            raise ValueError("乐咕接口无数据")
-        last = items[-1] if isinstance(items, list) else items
-        up = {"n3": int(last["up3"]), "n4": int(last["up4"]),
-              "n5": int(last["up5"]), "n3p_count": int(last["up3plus"])}
-        dn = {"n3": int(last["down3"]), "n4": int(last["down4"]),
-              "n5": int(last["down5"]), "n3p_count": int(last["down3plus"])}
-        total = int(last["total"]) if "total" in last else None
-        return up, dn, total
+            LOG.warning("乐咕页面预热/CSRF获取失败（%s），继续直连", exc)
+
+        errors = []
+        for url in candidates:
+            try:
+                r = sess.get(url, params={"indexCode": 1, "token": token}, timeout=20)
+                if r.status_code >= 400:
+                    errors.append(f"{url}->HTTP {r.status_code}")
+                    continue
+                data = r.json()
+                items = data.get("data") or data.get("list") or (data if isinstance(data, list) else [])
+                if not items:
+                    keys = list(data.keys())[:8] if isinstance(data, dict) else type(data).__name__
+                    errors.append(f"{url}->empty(keys={keys})")
+                    continue
+                last = items[-1] if isinstance(items, list) else items
+                if not isinstance(last, dict):
+                    errors.append(f"{url}->bad_item({type(last).__name__})")
+                    continue
+                for req_key in ("up3", "up4", "up5", "up3plus", "down3", "down4", "down5", "down3plus"):
+                    if req_key not in last:
+                        errors.append(f"{url}->missing_{req_key}(keys={list(last.keys())[:10]})")
+                        break
+                else:
+                    up = {"n3": int(last["up3"]), "n4": int(last["up4"]),
+                          "n5": int(last["up5"]), "n3p_count": int(last["up3plus"])}
+                    dn = {"n3": int(last["down3"]), "n4": int(last["down4"]),
+                          "n5": int(last["down5"]), "n3p_count": int(last["down3plus"])}
+                    total = int(last["total"]) if "total" in last else None
+                    return up, dn, total
+            except Exception as exc:
+                errors.append(f"{url}->{exc}")
+        raise ValueError("乐咕接口失败：" + " | ".join(errors))
 
     return _hard_timeout(60)(work)()
 
@@ -393,6 +439,7 @@ def run(csv_path: Path, source: str = "ths", force: bool = False,
     up = dn = None
     total = None
     total_note = ""
+    errs: list[str] = []
     try:
         if source == "legu":
             up, dn, total = fetch_legu_snapshot()
@@ -400,6 +447,7 @@ def run(csv_path: Path, source: str = "ths", force: bool = False,
         else:
             up, dn = fetch_ths_snapshot()
     except Exception as exc:
+        errs.append(f"primary({source}): {exc}")
         LOG.warning("主源(%s)失败：%s", source, exc)
         if source != "legu":
             try:
@@ -407,12 +455,15 @@ def run(csv_path: Path, source: str = "ths", force: bool = False,
                 up, dn, total = fetch_legu_snapshot()
                 total_note = "乐咕接口total字段(备选)"
             except Exception as exc2:
+                errs.append(f"fallback(legu): {exc2}")
                 LOG.warning("备选源 legu 也失败：%s", exc2)
     if up is None or dn is None:
         LOG.warning("全部数据源失败：不修改快照。")
         if os.environ.get("GITHUB_ACTIONS") == "true":
             # CI 中显式失败（步骤 continue-on-error 兜底，不阻断全站），
-            # 让 Actions 页面可见警示，避免静默缺数。
+            # 让 Actions 页面可见警示与具体报错，避免静默缺数。
+            diag = " ; ".join(" ".join(e.split()) for e in errs)[:600]
+            print(f"::warning title=恐慌贪心抓取诊断::{diag}", flush=True)
             LOG.error("CI 环境：以非零退出码标记本次抓取失败。")
             return 1
         return 0
