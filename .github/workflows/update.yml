@@ -194,6 +194,7 @@ jobs:
     needs: [preview_push, update]
     if: >-
       always() &&
+      github.ref == 'refs/heads/main' &&
       ((github.event_name == 'push' && needs.preview_push.result == 'success') ||
        (github.event_name != 'push' && needs.update.result == 'success'))
     runs-on: ubuntu-latest

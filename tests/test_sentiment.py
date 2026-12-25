@@ -178,6 +178,67 @@ class FetchTests(unittest.TestCase):
                 self.assertEqual(run(path, now=holiday), 0)
             self.assertFalse(path.exists())
 
+    def test_fetch_ths_direct_new_url_and_dedup(self):
+        from sentiment.fetch import fetch_ths_direct
+        seen_urls = []
+
+        class FakeResp:
+            def __init__(self, html):
+                self.status_code = 200
+                self.content = html.encode("gb18030")
+                self.text = html
+
+        up_p1 = (
+            '<span class="page_info">1/2</span>'
+            '<table><tr><th>股票代码</th><th>连涨天数</th></tr>'
+            '<tr><td>000001</td><td>5</td></tr>'
+            '<tr><td>000002</td><td>4</td></tr></table>'
+        )
+        up_p2 = (
+            '<table><tr><th>股票代码</th><th>连涨天数</th></tr>'
+            '<tr><td>000002</td><td>4</td></tr>'
+            '<tr><td>000003</td><td>3</td></tr></table>'
+        )
+        dn_p1 = (
+            '<span class="page_info">1/1</span>'
+            '<table><tr><th>股票代码</th><th>连跌天数</th></tr>'
+            '<tr><td>600001</td><td>6</td></tr>'
+            '<tr><td>600002</td><td>3</td></tr></table>'
+        )
+
+        def fake_get(_sess, url, **kwargs):
+            seen_urls.append(url)
+            if "/rank/lxsz/" in url and "/page/1/" in url:
+                return FakeResp(up_p1)
+            if "/rank/lxsz/" in url and "/page/2/" in url:
+                return FakeResp(up_p2)
+            if "/rank/lxxd/" in url and "/page/1/" in url:
+                return FakeResp(dn_p1)
+            raise AssertionError(f"unexpected url: {url}")
+
+        with mock.patch("sentiment.fetch._make_ths_v_generator", return_value=lambda: "tok"), \
+             mock.patch("requests.Session.get", fake_get), \
+             mock.patch("sentiment.fetch.time.sleep"):
+            up, dn = fetch_ths_direct()
+
+        self.assertTrue(all("/free/1/" not in u for u in seen_urls))
+        self.assertEqual(up, {"n3": 1, "n4": 1, "n5": 1, "n3p_count": 3})
+        self.assertEqual(dn, {"n3": 1, "n4": 0, "n5": 0, "n3p_count": 2})
+
+    def test_fetch_total_a_uses_sina_count(self):
+        from sentiment.fetch import fetch_total_a
+
+        class FakeResp:
+            text = '"5584"'
+
+            def raise_for_status(self):
+                pass
+
+        with mock.patch("requests.get", return_value=FakeResp()):
+            n, note = fetch_total_a()
+        self.assertEqual(n, 5584)
+        self.assertIn("新浪", note)
+
 
 class BuildTests(unittest.TestCase):
     def test_repo_snapshot_shape(self):
