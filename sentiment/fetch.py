@@ -168,53 +168,83 @@ def _hard_timeout(seconds: float):
     return deco
 
 
+def _make_ths_v_generator():
+    """使用 akshare 内置 ths.js + py_mini_racer 生成同花顺所需的 hexin-v (v cookie)。"""
+    import py_mini_racer
+    from akshare.datasets import get_ths_js
+
+    js_path = get_ths_js("ths.js")
+    with open(js_path, encoding="utf-8") as f:
+        js_content = f.read()
+    ctx = py_mini_racer.MiniRacer()
+    ctx.eval(js_content)
+    return lambda: str(ctx.call("v"))
+
+
 def fetch_ths_direct() -> tuple[dict, dict]:
-    """同花顺分页直连：先访问普通网页建立会话cookie，再请求ajax分页。
-    优先 curl_cffi 浏览器指纹（akshare依赖自带），退化 requests。"""
+    """同花顺 HTTPS 分页直连：用 akshare 内置 ths.js 生成每页 hexin-v (v cookie)，
+    配合 curl_cffi 浏览器指纹（退化 requests）请求 ajax 分页，避免 http:// 明文被拒或 401。"""
     import io
     import re
 
+    next_v = None
+    try:
+        next_v = _make_ths_v_generator()
+    except Exception as exc:
+        LOG.warning("ths.js 签名器初始化失败（%s），将尝试仅用会话 cookie 请求", exc)
+
+    use_cffi = False
     try:
         from curl_cffi import requests as cffi_requests
         sess = cffi_requests.Session(impersonate="chrome")
+        use_cffi = True
     except Exception:
         import requests
         sess = requests.Session()
-    sess.headers.update({
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                      "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Referer": "https://data.10jqka.com.cn/",
-    })
-    # 先加载普通页面拿cookie（网页版对浏览器放行）
-    for warm in ("https://data.10jqka.com.cn/rank/lxsz/",
-                 "https://data.10jqka.com.cn/rank/lxxd/"):
-        try:
-            sess.get(warm, timeout=(10, 20))
-        except Exception:
-            pass
-        time.sleep(1)
+        sess.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        })
 
     def grab(kind: str, days_col: str) -> dict:
+        referer = f"https://data.10jqka.com.cn/rank/{kind}/"
+        if next_v is None:
+            try:
+                sess.get(referer, timeout=20)
+            except Exception:
+                pass
+            time.sleep(1)
         frames = []
         page, total_page = 1, 1
         while page <= total_page:
-            url = (f"https://data.10jqka.com.cn/rank/{kind}/board/ALL/field/lxts/"
+            url = (f"https://data.10jqka.com.cn/rank/{kind}/field/lxts/"
                    f"order/desc/page/{page}/ajax/1/free/1/")
-            r = sess.get(url, timeout=(10, 20))
+            headers = {
+                "Referer": referer,
+                "X-Requested-With": "XMLHttpRequest",
+            }
+            if next_v is not None:
+                v_code = next_v()
+                headers["Cookie"] = f"v={v_code}"
+                headers["hexin-v"] = v_code
+            r = sess.get(url, headers=headers, timeout=20 if use_cffi else (10, 20))
             if getattr(r, "status_code", 200) == 401:
-                # ajax被拒时退回整页HTML（网页版含第1页表格；仅第1页可用则抛错）
-                raise ValueError(f"{kind} ajax 401（需hexin-v cookie）")
+                raise ValueError(f"{kind} ajax 401（hexin-v cookie 校验未通过）")
             r.raise_for_status()
-            r.encoding = "gbk"
-            m = re.search(r'class="page_info"[^>]*>\s*\d+\s*/\s*(\d+)', r.text)
-            if m:
-                total_page = int(m.group(1))
-            dfs = pd.read_html(io.StringIO(r.text), converters={"股票代码": str})
+            raw = getattr(r, "content", None)
+            html = (raw.decode("gb18030", errors="replace")
+                    if isinstance(raw, (bytes, bytearray)) else r.text)
+            if page == 1:
+                m = re.search(r'class="page_info"[^>]*>\s*\d+\s*/\s*(\d+)', html)
+                if m:
+                    total_page = int(m.group(1))
+            dfs = pd.read_html(io.StringIO(html), converters={"股票代码": str})
             if not dfs:
                 raise ValueError(f"{kind} 第{page}页无表格（可能被反爬拦截）")
             frames.append(dfs[0])
             page += 1
-            time.sleep(1.5)
+            if page <= total_page:
+                time.sleep(1.2)
         frame = pd.concat(frames, ignore_index=True)
         return bucket_counts(frame, days_col)
 
@@ -225,11 +255,11 @@ def fetch_ths_direct() -> tuple[dict, dict]:
 
 
 def fetch_ths_snapshot() -> tuple[dict, dict]:
-    """主源：先试直连（120s硬超时），失败降级 akshare 封装（150s硬超时）。
+    """主源：先试 HTTPS+hexin-v 直连（180s硬超时），失败降级 akshare 封装（180s硬超时）。
     akshare 内部用 http:// 明文请求会被同花顺拒绝（No tables found），
     降级前把 requests 的 http URL 自动升级为 https。"""
     try:
-        return _hard_timeout(120)(fetch_ths_direct)()
+        return _hard_timeout(180)(fetch_ths_direct)()
     except Exception as exc:
         LOG.warning("同花顺直连失败：%s；降级 akshare 封装", exc)
 
@@ -253,7 +283,7 @@ def fetch_ths_snapshot() -> tuple[dict, dict]:
         finally:
             _rq.sessions.Session.request = _orig
 
-    return _hard_timeout(150)(via_akshare)()
+    return _hard_timeout(180)(via_akshare)()
 
 
 def fetch_total_a() -> tuple[int, str]:
@@ -311,26 +341,41 @@ def fetch_sh_closes(start: str, end: str) -> dict[str, float]:
 
 
 def fetch_legu_snapshot() -> tuple[dict, dict, int | None]:
-    """备选：乐咕 market-style 接口（路径 stock-data，需 indexCode=1）。
-    字段名若与预期不符则抛错（视为源失败）。"""
-    import requests
-    token = legu_token()
-    url = "https://legulegu.com/api/stock-data/market-style"
-    r = requests.get(url, params={"indexCode": 1, "token": token}, timeout=30,
-                     headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                              "Referer": "https://legulegu.com/stockdata/market-style?indexCode=1"})
-    r.raise_for_status()
-    data = r.json()
-    items = data.get("data") or data.get("list") or []
-    if not items:
-        raise ValueError("乐咕接口无数据")
-    last = items[-1] if isinstance(items, list) else items
-    up = {"n3": int(last["up3"]), "n4": int(last["up4"]),
-          "n5": int(last["up5"]), "n3p_count": int(last["up3plus"])}
-    dn = {"n3": int(last["down3"]), "n4": int(last["down4"]),
-          "n5": int(last["down5"]), "n3p_count": int(last["down3plus"])}
-    total = int(last["total"]) if "total" in last else None
-    return up, dn, total
+    """备选：乐咕 market-style 接口（路径 stock-data，需 indexCode=1 及 CSRF/Cookie）。
+    字段名若与预期不符则抛错（视为源失败）。硬超时60s。"""
+    def work():
+        import requests
+        token = legu_token()
+        page_url = "https://legulegu.com/stockdata/market-style?indexCode=1"
+        url = "https://legulegu.com/api/stock-data/market-style"
+        req_kw: dict = {
+            "headers": {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                "Referer": page_url,
+            },
+        }
+        try:
+            from akshare.stock.valuation.stock_a_indicator import get_cookie_csrf
+            csrf_kw = get_cookie_csrf(url=page_url)
+            req_kw["cookies"] = csrf_kw.get("cookies")
+            req_kw["headers"].update(csrf_kw.get("headers") or {})
+        except Exception as exc:
+            LOG.warning("乐咕 CSRF 获取失败（%s），尝试直连", exc)
+        r = requests.get(url, params={"indexCode": 1, "token": token}, timeout=30, **req_kw)
+        r.raise_for_status()
+        data = r.json()
+        items = data.get("data") or data.get("list") or []
+        if not items:
+            raise ValueError("乐咕接口无数据")
+        last = items[-1] if isinstance(items, list) else items
+        up = {"n3": int(last["up3"]), "n4": int(last["up4"]),
+              "n5": int(last["up5"]), "n3p_count": int(last["up3plus"])}
+        dn = {"n3": int(last["down3"]), "n4": int(last["down4"]),
+              "n5": int(last["down5"]), "n3p_count": int(last["down3plus"])}
+        total = int(last["total"]) if "total" in last else None
+        return up, dn, total
+
+    return _hard_timeout(60)(work)()
 
 
 def run(csv_path: Path, source: str = "ths", force: bool = False,
@@ -391,6 +436,10 @@ def run(csv_path: Path, source: str = "ths", force: bool = False,
     except Exception as exc:
         LOG.warning("上证指数获取失败：%s；sh 留空待下次回填", exc)
         closes = {}
+    if not force and closes and day not in closes:
+        LOG.info("上证指数历史已获取（末日 %s），但不含今日 %s，疑似法定休市日，跳过写入。",
+                 max(closes), day)
+        return 0
     row = make_row(day, total, up, dn, sh)
     rows = read_rows(csv_path) if csv_path.exists() else []
     n = backfill_sh(rows, closes)

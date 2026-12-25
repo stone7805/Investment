@@ -15,15 +15,13 @@ on:
       - '.github/workflows/update.yml'
   workflow_dispatch:
   schedule:
-    # UTC 01:15 = 北京时间工作日 09:15（主触发）
-    - cron: '15 1 * * 1-5'
-    # UTC 01:35 = 北京时间工作日 09:35（防 GitHub 队列延迟/漏跑的补检）
-    - cron: '35 1 * * 1-5'
-    # UTC 07:30 = 北京时间工作日 15:30（收盘后抓取恐慌贪心当日快照）
-    - cron: '30 7 * * 1-5'
+    # UTC 01:17 = 北京时间工作日 09:17（盘前更新前一日两融/估值/巴菲特等）
+    - cron: '17 1 * * 1-5'
+    # UTC 07:37 = 北京时间工作日 15:37（收盘后抓取恐慌贪心当日快照并全量刷新）
+    - cron: '37 7 * * 1-5'
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -32,22 +30,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 手动上传同花顺市值文件后，本机脚本推送已校验快照；定时运行保留最后有效风险页。
+  # 手动上传同花顺市值文件或静态页改动后快速校验并部署；
+  # 定时/手动 update 会把最新 docs/ 与 sentiment/snapshot.csv 自动回写 main，避免 push 回滚线上数据。
   preview_push:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - name: 校验已手动导入的同花顺流通市值快照并重建门户
+      - name: 校验风险与恐慌贪心快照并重建门户
         shell: bash
         run: |
           set -o pipefail
-          python -m unittest tests.test_risk_indicator -v
+          python -m unittest tests.test_risk_indicator tests.test_sentiment -v
           python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
+          python sentiment/build.py --input sentiment/snapshot.csv --output docs/sentiment.html
           python build_portal.py --input portal_template.html --output docs/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -57,8 +61,14 @@ jobs:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 55
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -139,6 +149,23 @@ jobs:
         run: |
           set -o pipefail
           python -u -m unittest discover -s tests -v 2>&1 | tee -a logs/workflow.log
+      - name: 自动提交并推送更新后的页面与快照回仓库
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/margin.html docs/valuation.html docs/relative_valuation.html docs/buffett.html docs/risk.html docs/sentiment.html docs/index.html sentiment/snapshot.csv
+          if git diff --cached --quiet; then
+            echo "仓库页面与快照均无变化，跳过提交。" | tee -a logs/workflow.log
+            exit 0
+          fi
+          BJ_STAMP=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M')
+          git commit -m "chore: 自动更新数据门户与每日快照 (${BJ_STAMP} CST) [skip ci]"
+          git pull --rebase --autostash origin main
+          git push origin HEAD:main
+          echo "已将最新 docs/ 与 sentiment/snapshot.csv 推送回 main 分支。" | tee -a logs/workflow.log
       - name: 上传数据与日志（90 天）
         if: always()
         uses: actions/upload-artifact@v4
