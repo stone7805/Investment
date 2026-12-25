@@ -169,18 +169,30 @@ def _hard_timeout(seconds: float):
 
 
 def fetch_ths_direct() -> tuple[dict, dict]:
-    """同花顺 ajax 分页直连（不依赖 ths.js/py_mini_racer，requests 带超时）。
-    按 page_info 总页数翻完；解析失败抛错交由上层降级。"""
+    """同花顺分页直连：先访问普通网页建立会话cookie，再请求ajax分页。
+    优先 curl_cffi 浏览器指纹（akshare依赖自带），退化 requests。"""
     import io
     import re
-    import requests
 
-    sess = requests.Session()
+    try:
+        from curl_cffi import requests as cffi_requests
+        sess = cffi_requests.Session(impersonate="chrome")
+    except Exception:
+        import requests
+        sess = requests.Session()
     sess.headers.update({
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Referer": "https://data.10jqka.com.cn/",
     })
+    # 先加载普通页面拿cookie（网页版对浏览器放行）
+    for warm in ("https://data.10jqka.com.cn/rank/lxsz/",
+                 "https://data.10jqka.com.cn/rank/lxxd/"):
+        try:
+            sess.get(warm, timeout=(10, 20))
+        except Exception:
+            pass
+        time.sleep(1)
 
     def grab(kind: str, days_col: str) -> dict:
         frames = []
@@ -189,6 +201,9 @@ def fetch_ths_direct() -> tuple[dict, dict]:
             url = (f"https://data.10jqka.com.cn/rank/{kind}/board/ALL/field/lxts/"
                    f"order/desc/page/{page}/ajax/1/free/1/")
             r = sess.get(url, timeout=(10, 20))
+            if getattr(r, "status_code", 200) == 401:
+                # ajax被拒时退回整页HTML（网页版含第1页表格；仅第1页可用则抛错）
+                raise ValueError(f"{kind} ajax 401（需hexin-v cookie）")
             r.raise_for_status()
             r.encoding = "gbk"
             m = re.search(r'class="page_info"[^>]*>\s*\d+\s*/\s*(\d+)', r.text)
@@ -210,18 +225,33 @@ def fetch_ths_direct() -> tuple[dict, dict]:
 
 
 def fetch_ths_snapshot() -> tuple[dict, dict]:
-    """主源：先试直连（120s硬超时），失败降级 akshare 封装（150s硬超时）。"""
+    """主源：先试直连（120s硬超时），失败降级 akshare 封装（150s硬超时）。
+    akshare 内部用 http:// 明文请求会被同花顺拒绝（No tables found），
+    降级前把 requests 的 http URL 自动升级为 https。"""
     try:
         return _hard_timeout(120)(fetch_ths_direct)()
     except Exception as exc:
         LOG.warning("同花顺直连失败：%s；降级 akshare 封装", exc)
 
     def via_akshare():
-        import akshare as ak
-        up_df = ak.stock_rank_lxsz_ths()
-        time.sleep(3)
-        dn_df = ak.stock_rank_lxxd_ths()
-        return bucket_counts(up_df, "连涨天数"), bucket_counts(dn_df, "连跌天数")
+        import requests as _rq
+        _orig = _rq.sessions.Session.request
+
+        def _https_patch(self, method, url, *a, **kw):
+            if isinstance(url, str) and url.startswith("http://data.10jqka.com.cn"):
+                url = "https://" + url[len("http://"):]
+            kw.setdefault("timeout", 30)
+            return _orig(self, method, url, *a, **kw)
+
+        _rq.sessions.Session.request = _https_patch
+        try:
+            import akshare as ak
+            up_df = ak.stock_rank_lxsz_ths()
+            time.sleep(3)
+            dn_df = ak.stock_rank_lxxd_ths()
+            return bucket_counts(up_df, "连涨天数"), bucket_counts(dn_df, "连跌天数")
+        finally:
+            _rq.sessions.Session.request = _orig
 
     return _hard_timeout(150)(via_akshare)()
 
@@ -281,12 +311,14 @@ def fetch_sh_closes(start: str, end: str) -> dict[str, float]:
 
 
 def fetch_legu_snapshot() -> tuple[dict, dict, int | None]:
-    """备选：乐咕 market-style 接口。字段名若与预期不符则抛错（视为源失败）。"""
+    """备选：乐咕 market-style 接口（路径 stock-data，需 indexCode=1）。
+    字段名若与预期不符则抛错（视为源失败）。"""
     import requests
     token = legu_token()
-    url = "https://legulegu.com/api/stockdata/market-style"
-    r = requests.get(url, params={"token": token}, timeout=30,
-                     headers={"User-Agent": "Mozilla/5.0"})
+    url = "https://legulegu.com/api/stock-data/market-style"
+    r = requests.get(url, params={"indexCode": 1, "token": token}, timeout=30,
+                     headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                              "Referer": "https://legulegu.com/stockdata/market-style?indexCode=1"})
     r.raise_for_status()
     data = r.json()
     items = data.get("data") or data.get("list") or []
