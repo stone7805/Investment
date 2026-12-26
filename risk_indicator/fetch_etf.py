@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+import io
 import logging
 import math
 import time
+import warnings
 
 import pandas as pd
 import requests
@@ -14,6 +16,8 @@ import requests
 CODES = ("510300", "510310", "510330", "159919")
 INDEX_URL = "https://www.csindex.com.cn/csindex-home/perf/index-perf"
 SSE_URL = "https://query.sse.com.cn/commonQuery.do"
+SZSE_URL = "https://www.szse.cn/api/report/ShowReport"
+SZSE_REFERER = "https://www.szse.cn/market/fund/volume/etf/index.html"
 NAV_URL = "https://api.fund.eastmoney.com/f10/lsjz"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 LOG = logging.getLogger("etf-risk")
@@ -100,20 +104,56 @@ def fetch_shares_sse(session: requests.Session, dates: list[str], pause: float) 
     return result
 
 
-def fetch_shares_szse(start: str, end: str) -> dict:
-    import akshare as ak
-    raw = ak.fund_scale_daily_szse(start_date=start.replace("-", ""),
-                                   end_date=end.replace("-", ""), symbol="ETF")
-    if raw.empty or not {"日期", "基金代码", "基金份额"}.issubset(raw.columns):
+def fetch_shares_szse(start: str, end: str, session: requests.Session | None = None) -> dict:
+    raw = None
+    own_session = session is None
+    req_session = session or requests.Session()
+    if own_session:
+        req_session.headers.update(HEADERS)
+    params = {
+        "SHOWTYPE": "xlsx",
+        "CATALOGID": "scsj_fund_jjgm",
+        "TABKEY": "tab1",
+        "txtStart": start,
+        "txtEnd": end,
+        "jjlb": "ETF",
+        "txtDm": "159919",
+    }
+    direct_err: Exception | None = None
+    for trial in range(3):
+        try:
+            resp = req_session.get(SZSE_URL, params=params, headers={"Referer": SZSE_REFERER}, timeout=25)
+            resp.raise_for_status()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                raw = pd.read_excel(io.BytesIO(resp.content), engine="openpyxl")
+            break
+        except (requests.RequestException, ValueError, OSError) as exc:
+            direct_err = exc
+            if trial < 2:
+                time.sleep(trial + 1)
+    if raw is None:
+        LOG.warning("深交所直连筛选请求失败（%s），回退 AKShare 全量表", direct_err)
+        import akshare as ak
+        raw = ak.fund_scale_daily_szse(start_date=start.replace("-", ""),
+                                       end_date=end.replace("-", ""), symbol="ETF")
+    raw = raw.dropna(how="all")
+    if raw.empty:
         raise ValueError("深交所基金规模报表为空或字段变更")
+    raw = raw.rename(columns={"基金规模(份)": "基金份额"})
+    if not {"日期", "基金代码", "基金份额"}.issubset(raw.columns):
+        raise ValueError("深交所基金规模报表为空或字段变更")
+    code_series = pd.to_numeric(raw["基金代码"], errors="coerce")
+    raw = raw[code_series.notna()].copy()
+    raw["基金代码"] = code_series[code_series.notna()].astype(int).astype(str).str.zfill(6)
     result = {}
-    for _, item in raw[raw["基金代码"].astype(str).str.zfill(6) == "159919"].iterrows():
+    for _, item in raw[raw["基金代码"] == "159919"].iterrows():
         d = date_text(item["日期"])
         if start <= d <= end:
             key = (d, "159919")
             if key in result:
                 raise ValueError(f"深交所 {d} 159919份额重复")
-            # AKShare 返回的“基金规模(份)”已经是份，不再乘10000。
+            # 深交所“基金规模(份)”已经是份，不再乘10000。
             result[key] = positive(item["基金份额"], f"{d} 159919份")
     return result
 
@@ -163,7 +203,7 @@ def fetch_etf_assets(start: str, end: str, *, pause: float = .5) -> list[dict]:
         raise ValueError("单次补数超过15个交易日，请人工检查断档后分批补齐")
     dates = [d for d, _ in index]
     shares = fetch_shares_sse(session, dates, pause)
-    shares.update(fetch_shares_szse(dates[0], dates[-1]))
+    shares.update(fetch_shares_szse(dates[0], dates[-1], session=session))
     if set(shares) != {(d, code) for d in dates for code in CODES}:
         raise ValueError("四只ETF清算份额日期与指数交易日不完全一致，不发布")
     nav = {code: fetch_nav(session, code, dates[0], dates[-1], pause) for code in CODES}
