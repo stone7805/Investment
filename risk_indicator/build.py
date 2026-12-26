@@ -79,7 +79,7 @@ def load_snapshot(source: Path) -> dict:
               "latest_rank_pct": 100 * sum(v <= latest["ratio_pct"] for v in values) / len(values),
               "p10": quantile_linear(values, .1), "p50": quantile_linear(values, .5),
               "p90": quantile_linear(values, .9), "source_sha256": hasher,
-              "source_note": "用户提供沪深300市值年度汇总（人民币元）；仅float_mv=流通市值作分母；ETF为交易所份额×公布单位净值。"}
+              "source_note": "2022-01-04—2026-12-25使用用户核验的同花顺沪深300流通市值（float_mv，人民币元）；此后交易日自动快照中证官网成分股（000300cons.xls）盘后A股流通市值并交叉核验指数流通市值，支持同花顺CSV校准；ETF为交易所份额×公布单位净值。"}
     LOG.info("校验 %d 日 %s—%s；P10=%.8f%% P50=%.8f%% P90=%.8f%%；最新=%.8f%%",
              result["count"], result["start"], result["end"], result["p10"], result["p50"], result["p90"], result["latest"])
     return result

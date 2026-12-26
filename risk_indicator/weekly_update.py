@@ -25,10 +25,30 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / 'risk_indicator' / 'ratio_snapshot.csv'
 MARKET_HISTORY = ROOT / 'risk_indicator' / 'market_cap_history.csv'
+AUTO_CAP = ROOT / 'risk_indicator' / 'auto_float_cap.csv'
 PAGE = ROOT / 'docs' / 'risk.html'
 LOG = logging.getLogger('weekly-risk')
 BJ = timezone(timedelta(hours=8))
 MARKET_COLS = ('date', 'total_mv', 'float_mv', 'free_float_mv')
+AUTO_CAP_COLS = ('date', 'float_mv', 'constituent_count', 'cons_date', 'index_float_mv_yi', 'source')
+
+
+def _read_auto_float_caps(path: Path) -> dict[str, Decimal]:
+    if not path.exists():
+        return {}
+    result: dict[str, Decimal] = {}
+    with path.open('r', encoding='utf-8-sig', newline='') as fh:
+        reader = csv.DictReader(fh)
+        if tuple(reader.fieldnames or ()) != AUTO_CAP_COLS:
+            raise ValueError('auto_float_cap.csv 表头结构不符')
+        for line, row in enumerate(reader, 2):
+            if None in row or any(v is None or not v.strip() for v in row.values()):
+                raise ValueError(f'auto_float_cap.csv 第{line}行存在空值或多余字段')
+            day = row['date'].strip()
+            if day in result:
+                raise ValueError(f'auto_float_cap.csv 第{line}行日期重复：{day}')
+            result[day] = positive(row['float_mv'], line, 'float_mv')
+    return result
 
 
 def parse_date(raw: str, line: int, *, today: date | None = None) -> str:
@@ -108,41 +128,71 @@ def check_repository(*, verify_remote: bool = False, allow_modified: bool = Fals
 
 def candidate_rows(snapshot: Path, market: dict[str, dict[str, Decimal]], assets_fetcher=fetch_etf_assets,
                    *, today: date | None = None, history_path: Path = MARKET_HISTORY,
-                   confirmed_dates: frozenset[str] = frozenset()):
+                   confirmed_dates: frozenset[str] = frozenset(),
+                   auto_cap_path: Path | None = None):
     before = load_snapshot(snapshot)
     with snapshot.open('r', encoding='utf-8-sig', newline='') as fh:
         original = list(csv.DictReader(fh))
     last = before['end']
-    if last not in market:
-        raise ValueError(f'导出市值CSV请包含上一有效日 {last}，用于核对衔接；本次不更新')
+    snap_by_date = {r['date']: r for r in original}
+    snap_dates = set(snap_by_date)
     with history_path.open('r', encoding='utf-8-sig', newline='') as fh:
         source_reader = csv.DictReader(fh)
         if tuple(source_reader.fieldnames or ()) != MARKET_COLS:
             raise ValueError('历史三列市值表结构不符')
         prior = {r['date']: {c: positive(r[c], i, c) for c in MARKET_COLS[1:]}
                  for i, r in enumerate(source_reader, 2)}
-    if set(prior) != {r['date'] for r in original}:
+    if not set(prior) <= snap_dates:
         raise ValueError('历史三列市值表与网站交易日不一致')
-    if any(prior[r['date']]['float_mv'] != Decimal(r['csi300_circulating_cap_yuan']) for r in original):
+    auto_dates = snap_dates - set(prior)
+    resolved_auto_cap = (
+        auto_cap_path if auto_cap_path is not None
+        else (AUTO_CAP if history_path == MARKET_HISTORY else None)
+    )
+    if auto_dates:
+        if resolved_auto_cap is None or not resolved_auto_cap.exists():
+            raise ValueError('历史三列市值表与网站交易日不一致')
+        auto_caps = _read_auto_float_caps(resolved_auto_cap)
+        for day in sorted(auto_dates):
+            if day not in auto_caps:
+                raise ValueError(f'自动日更日期 {day} 缺少 auto_float_cap.csv 记录')
+            if auto_caps[day] != Decimal(snap_by_date[day]['csi300_circulating_cap_yuan']):
+                raise ValueError(f'自动日更日期 {day} 流通市值与快照不一致')
+    if any(prior[r['date']]['float_mv'] != Decimal(r['csi300_circulating_cap_yuan'])
+           for r in original if r['date'] in prior):
         raise ValueError('历史流通市值表与网站分母不一致')
+    last_prior = max(prior)
+    if last not in market and last_prior not in market:
+        raise ValueError(f'导出市值CSV请包含上一有效日 {last}（或同花顺历史末日 {last_prior}），用于核对衔接；本次不更新')
     revised: dict[str, dict[str, Decimal]] = {}
+    calibrated: dict[str, dict[str, Decimal]] = {}
     threshold = Decimal('0.001')  # 相对差0.1%；各日期各字段独立检查
     for day, values in market.items():
-        if day not in prior:
-            continue
-        ratios = {key: abs(values[key] - prior[day][key]) / prior[day][key]
-                  for key in MARKET_COLS[1:]}
-        flagged = {key: ratio for key, ratio in ratios.items() if ratio > threshold}
-        if flagged and day not in confirmed_dates:
-            shown = ', '.join(f'{key}={ratio * 100:.4f}%' for key, ratio in flagged.items())
-            raise ValueError(f'{day} 历史三列市值差异超过0.1%：{shown}；先人工核实再更新')
-        if flagged:
-            revised[day] = values  # 用户核实后，三列同一版本替换并重算占比
-        elif any(values[key] != prior[day][key] for key in MARKET_COLS[1:]):
-            LOG.info('%s 历史三列市值差异均不超过0.1%%，沿用旧数据', day)
+        if day in prior:
+            ratios = {key: abs(values[key] - prior[day][key]) / prior[day][key]
+                      for key in MARKET_COLS[1:]}
+            flagged = {key: ratio for key, ratio in ratios.items() if ratio > threshold}
+            if flagged and day not in confirmed_dates:
+                shown = ', '.join(f'{key}={ratio * 100:.4f}%' for key, ratio in flagged.items())
+                raise ValueError(f'{day} 历史三列市值差异超过0.1%：{shown}；先人工核实再更新')
+            if flagged:
+                revised[day] = values  # 用户核实后，三列同一版本替换并重算占比
+            elif any(values[key] != prior[day][key] for key in MARKET_COLS[1:]):
+                LOG.info('%s 历史三列市值差异均不超过0.1%%，沿用旧数据', day)
+        elif day in auto_dates:
+            auto_mv = Decimal(snap_by_date[day]['csi300_circulating_cap_yuan'])
+            ratio = abs(values['float_mv'] - auto_mv) / auto_mv
+            if ratio > threshold and day not in confirmed_dates:
+                raise ValueError(f'{day} 自动分母与同花顺 float_mv 差异超过0.1%：{ratio * 100:.4f}%；先人工核实再更新')
+            calibrated[day] = values
+            LOG.info('%s 自动日更日期已由同花顺 float_mv 校准（相对差=%.4f%%）', day, ratio * 100)
     new_dates = sorted(d for d in market if d > last)
-    if not new_dates and not revised:
-        LOG.info('没有新的市值日期或经确认的历史修订；未修改网页和历史表')
+    if auto_dates and new_dates:
+        missing_auto = [d for d in sorted(auto_dates) if d not in market]
+        if missing_auto:
+            raise ValueError(f'导出市值CSV须覆盖待校准的自动日更日期 {missing_auto}，避免断档')
+    if not new_dates and not revised and not calibrated:
+        LOG.info('没有新的市值日期、待校准自动日或经确认的历史修订；未修改网页和历史表')
         return None
     cutoff = (today or datetime.now(BJ).date()).isoformat()
     if cutoff in new_dates:
@@ -164,22 +214,28 @@ def candidate_rows(snapshot: Path, market: dict[str, dict[str, Decimal]], assets
             cap = revised[day]['float_mv']
             row['csi300_circulating_cap_yuan'] = str(cap)
             row['ratio_pct'] = str(Decimal(row['total_aum_yuan']) / cap * 100)
+        elif day in calibrated:
+            cap = calibrated[day]['float_mv']
+            row['csi300_circulating_cap_yuan'] = str(cap)
+            row['ratio_pct'] = str(Decimal(row['total_aum_yuan']) / cap * 100)
     added = []
     for row in fetched:
         day = row['date']
         cap = market[day]['float_mv']
         ratio = Decimal(str(row['total_aum_yuan'])) / cap * 100
         added.append({**row, 'csi300_circulating_cap_yuan': str(cap), 'ratio_pct': str(ratio)})
-    combined_market = {**prior, **revised, **{d: market[d] for d in publish_dates}}
-    return original + added, combined_market, len(added), tuple(sorted(revised))
+    combined_market = {**prior, **revised, **calibrated, **{d: market[d] for d in publish_dates}}
+    return original + added, combined_market, len(added), tuple(sorted(set(revised) | set(calibrated)))
 
 
 def prepare(snapshot: Path, market_csv: Path, *, assets_fetcher=fetch_etf_assets,
             today: date | None = None, history_path: Path = MARKET_HISTORY,
-            confirmed_dates: frozenset[str] = frozenset()):
+            confirmed_dates: frozenset[str] = frozenset(),
+            auto_cap_path: Path | None = None):
     market = read_market_csv(market_csv, today=today)
     result = candidate_rows(snapshot, market, assets_fetcher, today=today,
-                            history_path=history_path, confirmed_dates=confirmed_dates)
+                            history_path=history_path, confirmed_dates=confirmed_dates,
+                            auto_cap_path=auto_cap_path)
     if result is None:
         return None
     rows, combined_market, added, revised_dates = result
@@ -203,7 +259,11 @@ def prepare(snapshot: Path, market_csv: Path, *, assets_fetcher=fetch_etf_assets
             raise ValueError('输出回读日期/条数校验失败，不上传')
         with market_path.open('r', encoding='utf-8-sig', newline='') as fh:
             checked = list(csv.DictReader(fh))
-        if len(checked) != len(rows) or checked[-1]['date'] != payload['end']:
+        checked_dates = {r['date'] for r in checked}
+        row_dates = {r['date'] for r in rows}
+        if checked_dates != set(combined_market) or not checked_dates <= row_dates:
+            raise ValueError('三列市值历史表回读不一致')
+        if not (row_dates - checked_dates) and (len(checked) != len(rows) or checked[-1]['date'] != payload['end']):
             raise ValueError('三列市值历史表回读不一致')
         return csv_path.read_bytes(), html_path.read_bytes(), market_path.read_bytes(), added, revised_dates, payload
 

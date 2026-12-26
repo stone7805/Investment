@@ -10,7 +10,7 @@
 | 板块估值 | `docs/valuation.html` | AKShare 中证指数日频接口 `index_hist_csindex` | 预设代码检索、滚动 PE 趋势/分布/样本排名 |
 | 相对估值 | `docs/relative_valuation.html` | 韭圈儿 index-data（日频 PE/PB）+ 东方财富中国10年国债收益率 | 八指数五项近五年分位同表：自身 PE、PB，相对沪深300的 PE、PB，以及 ERP |
 | 巴菲特指标 | `docs/buffett.html` | AKShare/乐咕乐股 `stock_buffett_index_lg`；一次返回全历史 | A 股总市值/上年度名义 GDP、十年滚动百分位、三张交互图 |
-| 风险指标 | `docs/risk.html` | 交易所ETF份额×单位净值；用户提供的沪深300年度市值CSV的 `float_mv`（人民币元） | 五年占比双轴图、固定样本P10/P50/P90参考线与最新历史位置 |
+| 风险指标 | `docs/risk.html` | 交易所ETF份额×单位净值；2022–2026-12-25同花顺 `float_mv`，此后自动快照中证成分股流通市值并支持校准 | 五年占比双轴图、固定样本P10/P50/P90参考线与最新历史位置 |
 | 门户 | `docs/index.html` | 指向五个独立页面 | 五个模块入口及两个明确标为“待开发”的位置 |
 
 源程序 `buffett/buffett_indicator_china_original.py` 为用户上传稿，保留作口径参照；门户更新采用 `buffett/fetch.py` 与 `buffett/build.py`，不运行原脚本的 PNG 绘图逻辑。
@@ -24,11 +24,13 @@
 
 ## 风险指标：五年ETF占流通市值比例
 
-- 数据快照：`risk_indicator/ratio_snapshot.csv`，2022-01-04—2026-12-16共1200个同日有效交易日；复制自经过验证的 `沪深300etf净资产占比/五年真实口径_2022-2026/五年完整图/data.csv`，完整保留每只ETF金额、沪深300收盘点位和流通市值分母。它是**截至2026-12-16的固定快照**，不是自动每天更新的来源。原始市值文件是用户提供的指数汇总值，不能独立复核每只历史成分股与上游汇总口径。
-- 计算：四只ETF的同日资产净值之和÷沪深300同日**流通市值**（年度CSV的 `float_mv`，单位人民币元）×100；绝不使用总市值或自由流通市值。全体有效日按比例从小到大排序，P10/P50/P90使用 `(N−1)×q` 的线性插值分位值，图中三条**固定水平参考线**；最新历史位置使用 `≤最新值` 的有效日占比。双轴右侧沪深300指数点位不能与左侧比例直接作高低比较。
-- **每周半自动更新**：你在同花顺下载沪深300指数市值CSV（至少包含上次网站截止日及此后全部交易日），表头须为 `date,total_mv,float_mv,free_float_mv`，三列单位均为人民币**元**；脚本只用 `float_mv` 作分母。若同花顺实际导出为Excel或不同列名、单位，需先另存为上述CSV并明确换算、核验，切勿直接把表头改名假装单位为元。`risk_indicator/weekly_update.py` 全量检查原文件字段、日期、正数与三种市值大小关系；拿 `risk_indicator/market_cap_history.csv` 同日逐列对比已有历史：总市值、流通市值、自由流通市值的相对差异均≤0.1%时保留旧三列；任一列>0.1%则停下，需人工核实后用 `--confirm-revision-date YYYY-MM-DD` 显式放行该日期，届时三列同源修订、重算该日比例。随后自动采集同日四只ETF清算份额、单位净值和沪深300点位，日期逐日完全对齐才生成本地新快照、P10/P50/P90及风险页；今天的原始记录仍会验证，但不发布盘中日期。缺日、错日、重复或来源口径差异一律停下，不用自由流通市值和总市值代替。**脚本不会自行下载同花顺分母，也不会未经审阅自动提交/推送 GitHub**。你也可以每周直接把导出的文件发给我，我核对并更新。
-- 执行前先在本仓库根目录打开终端，先试运行：`python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only`。预演通过后运行 `python risk_indicator/weekly_update.py "你下载的市值文件.csv"`，只更新本机 `risk_indicator/ratio_snapshot.csv`、`risk_indicator/market_cap_history.csv` 和 `docs/risk.html`；日志在 `risk_indicator/run.log`。先核对网站截至日期、分位值、文件差异，再按你的GitHub正常流程提交并推送**仅这三份风险文件**，等 Actions 的 `preview_push` 成功后再打开线上 `risk.html` 验证。默认不自动上传；若你的本机仓库已有Git提交署名和GitHub登录态，可在预演通过后首次运行时加 `--upload`，自动提交/推送仅三份风险数据及网页文件；脚本不会替你设置Git署名，也不会修改无关文件。上传只证明GitHub收到代码，不代表Actions成功或网页已更新；打开线上页核验才能确认。若不熟悉Git配置，就每周把原始CSV发给我，由我核验后协助发布。年度CSV是你从同花顺导出的汇总值，公开展示/再发布条件仍以其许可为准。
-- 页面显示最新有效日、样本量、P10/P50/P90数值和历史位置；交互图用 ECharts，若CDN不可用仍保留页首数值。三条分位线仅描述历史分布，不构成买卖信号。用户尚无同花顺自动接口；不要绕开权限或声明网站已实现无须下载的全自动日更。
+- 数据快照：`risk_indicator/ratio_snapshot.csv`，`2022-01-04`—`2026-12-25` 共 **1207** 个同日有效交易日均采用经核验的同花顺沪深300 `float_mv`（人民币元）作分母，完整保留每只ETF金额、沪深300收盘点位和流通市值分母。
+- 计算：四只ETF（510300、510310、510330、159919）的同日资产净值之和÷沪深300同日**流通市值**（绝不使用总市值或自由流通市值）×100。全体有效日按比例从小到大排序，P10/P50/P90使用 `(N−1)×q` 的线性插值分位值，图中三条**固定水平参考线**；最新历史位置使用 `≤最新值` 的有效日占比。双轴右侧沪深300指数点位不能与左侧比例直接作高低比较。
+- **每日两阶段自动更新（`risk_indicator/auto_update.py`）**：
+  - **阶段 A（收盘后分母快照，工作日 15:37 CST）**：先查询腾讯 `sh000300` 校验已收盘且非盘中（自动跳过周末/节假日），再下载中证官网当日 `000300cons.xls`（校验 300 只唯一成分股），按 价格 × 流通股本（无股本时回退流通市值）批量汇总人民币元流通市值，并与指数流通市值交叉校验（误差须 ≤ 0.5%），幂等写入 `risk_indicator/auto_float_cap.csv`（绝不覆盖 `ratio_snapshot.csv` 或 `market_cap_history.csv` 已有日期）。
+  - **阶段 B（ETF 份额/净值合成，周一至周六 09:17 CST）**：对 `ratio_snapshot.csv` 截止日之后有分母的交易日严格执行无缺口连续性检查；深交所 `159919` 直接通过 `txtDm=159919` 筛选下载，上交所三只份额与天天基金单位净值全部齐全后计算占比，经 `build()` 回读校验通过后原子替换 `ratio_snapshot.csv` 与 `docs/risk.html` 并回写 `main`。若晚间数据尚未公布，则在首个未齐日期处正常停止等待下次运行。
+- **可选同花顺 CSV 校准（`risk_indicator/weekly_update.py`）**：仍支持随时导入同花顺导出的 `date,total_mv,float_mv,free_float_mv` CSV（单位人民币元）。预演命令：`python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only`；正式更新本机文件去掉 `--check-only`。对已在 `market_cap_history.csv` 中的历史日期维持三列 0.1% 修订门禁（超阈值须传 `--confirm-revision-date YYYY-MM-DD`）；对仅在 `auto_float_cap.csv` 中的自动日更日期，`float_mv` 差异 ≤ 0.1% 时自动校准并晋升入 `market_cap_history.csv`，> 0.1% 同样需显式 `--confirm-revision-date`。默认不自动推送 GitHub，如需一并提交三份文件可加 `--upload`。
+- 页面显示最新有效日、样本量、P10/P50/P90数值和历史位置；交互图用 ECharts，若CDN不可用仍保留页首数值。三条分位线仅描述历史分布，不构成买卖信号。
 
 ## 相对估值：数据、口径与当前限制
 
@@ -42,18 +44,18 @@
 
 这是公开仓库 `stone7805/Investment` 的本地工作副本。GitHub Pages 使用 Actions 发布生成的 `docs/`；每次修改须通过相关数据抓取、构建、测试和 `deploy-pages`，再以线上模块实际展示为准。不要上传用户附件原 ZIP（内含二进制依赖和旧样本）；保留 `.github/workflows/update.yml`、`relative_valuation/`、`tests/`、`docs/` 的路径，勿覆盖无关文件。
 
-本次保留“06 / 风险指标”入口与其余模块功能。`.github/workflows/update.yml` 作为唯一部署工作流：推送本地已校验的风险快照和网页时，`preview_push` 构建并部署；定时/手动 Actions 仍更新其余模块，但风险指标仅重新验证版本库中**最后一次手动导入**的快照，不会伪造新交易日。线上以成功部署后实际显示的截至日期为准。
+本次保留“06 / 风险指标”入口与其余模块功能。`.github/workflows/update.yml` 作为唯一部署工作流：推送本地已校验的风险快照和网页时，`preview_push` 构建并部署；定时/手动 Actions 会通过 `risk_indicator/auto_update.py` 自动执行盘后分母快照与 ETF 合成，并将最新 `docs/` 及快照回写 `main`。线上以成功部署后实际显示的截至日期为准。
 
 操作步骤：
 
 1. 仓库 `Settings → Pages → Source` 保持 **GitHub Actions**。
 2. 在工作副本中审阅 `git diff` 和新增文件，按权限提交、推送到该仓库；若使用网页上传，仅上传本地工作副本中需要修改的源文件与 `docs/` 预览，保持 `.github` 等目录结构。
-3. 每周先从同花顺下载覆盖上次截止日及所有新增日的CSV；在本机运行上述 `--check-only` 预演和正式生成命令，审阅本地两个变更文件后单独提交推送；`preview_push` 应重新验证风险快照并部署，随后打开 Pages 的 `risk.html` 比对最新日期、P10/P50/P90。其他模块的定时/手动更新不会在未收到同花顺CSV时擅自改变风险指标日期。
-4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV 和 `run.log`（90 天）。
+3. 风险指标默认每日自动更新，无需手工下载 CSV。如需用同花顺导出文件校准自动日更或历史数据，可在本机运行 `weekly_update.py` 的 `--check-only` 预演与正式生成命令，审阅变更后提交推送。
+4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV、`sentiment/snapshot.csv`、`risk_indicator/ratio_snapshot.csv`、`risk_indicator/auto_float_cap.csv` 和 `run.log`（90 天）。
 
 ## 低频顺序请求与限制
 
-工作流默认在**北京时间工作日 09:15**触发一次（UTC `15 1 * * 1-5`）；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**；相对估值的九只指数（含沪深300）及国债收益率分页串行请求、相邻请求至少 12 秒并增加小幅随机等待，已提供且不超过四天的可信 CSV 可在本地显式 `--seed-dir` 时优先复用（Actions 默认不带此参数）。临时网络错误有限次数退避；当能明确识别 401/403/429 限流错误时停止本次更新，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。** 相对估值的每次更新默认全量下载九条五年序列；如源站有使用条款或配额要求，应以其要求为准。
+工作流默认在**北京时间周一至周六 09:17**（UTC `17 1 * * 1-6`）与**工作日 15:37**（UTC `37 7 * * 1-5`）触发；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**；相对估值的九只指数（含沪深300）及国债收益率分页串行请求、相邻请求至少 12 秒并增加小幅随机等待，已提供且不超过四天的可信 CSV 可在本地显式 `--seed-dir` 时优先复用（Actions 默认不带此参数）。临时网络错误有限次数退避；当能明确识别 401/403/429 限流错误时停止本次更新，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。** 相对估值的每次更新默认全量下载九条五年序列；如源站有使用条款或配额要求，应以其要求为准。
 
 估值页仅查询 `valuation/indexes.json` 中已成功抓取的中证指数代码。目前示例含 930901（动漫游戏）、931140（医药50）、931454（港股通消费）。输入新代码不会直接联网；要新增支持的指数，先扩清单、核对数据源是否返回“滚动市盈率”，再运行工作流。AKShare 升级可能变更函数名或字段，本项目已经兼容当前 `index_hist_csindex`；接口更改时会明确失败而非虚构数值。
 
@@ -90,5 +92,5 @@ python -m unittest discover -s tests -v
 - `valuation/indexes.json`, `valuation/fetch.py`, `valuation/template.html`, `valuation/build.py`：白名单指数估值。
 - `buffett/buffett_indicator_china_original.py`, `buffett/fetch.py`, `buffett/template.html`, `buffett/build.py`：原稿备份、低频抓取、百分位计算和看板。
 - `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `upgrade_cache.py`, `template.html`, `build.py`：八指数五项分位、国债收益率顺序抓取/本地旧缓存升级及静态页。
-- `risk_indicator/ratio_snapshot.csv`, `market_cap_history.csv`, `fetch_etf.py`, `weekly_update.py`, `build.py`, `template.html`, `docs/risk.html`：已保存比例与三列市值历史、ETF同日采集、同花顺CSV每周手动导入和0.1%修订门禁、分位计算、风险页和静态预览。
+- `risk_indicator/ratio_snapshot.csv`, `market_cap_history.csv`, `auto_float_cap.csv`, `fetch_etf.py`, `auto_update.py`, `weekly_update.py`, `build.py`, `template.html`, `docs/risk.html`：已保存比例、同花顺三列市值历史与自动盘后流通市值快照、ETF同日采集、每日两阶段自动更新、可选同花顺CSV校准和0.1%修订门禁、分位计算与静态风险页。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。

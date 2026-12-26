@@ -15,9 +15,9 @@ on:
       - '.github/workflows/update.yml'
   workflow_dispatch:
   schedule:
-    # UTC 01:17 = 北京时间工作日 09:17（盘前更新前一日两融/估值/巴菲特等）
-    - cron: '17 1 * * 1-5'
-    # UTC 07:37 = 北京时间工作日 15:37（收盘后抓取恐慌贪心当日快照并全量刷新）
+    # UTC 01:17 = 北京时间周一至周六 09:17（盘前更新前一日两融/估值/巴菲特及前一日ETF风险指标合成）
+    - cron: '17 1 * * 1-6'
+    # UTC 07:37 = 北京时间工作日 15:37（收盘后抓取恐慌贪心与沪深300盘后流通市值快照并全量刷新）
     - cron: '37 7 * * 1-5'
 
 permissions:
@@ -122,7 +122,13 @@ jobs:
             python -u buffett/build.py --input data/buffett.json --output docs/buffett.html
             python -u relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
           } 2>&1 | tee -a logs/workflow.log
-      - name: 复核已手动导入的风险指标历史快照
+      - name: 抓取沪深300ETF风险指标每日增量（失败不阻断）
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u risk_indicator/auto_update.py 2>&1 | tee -a logs/workflow.log
+      - name: 复核并构建风险指标页面
         shell: bash
         run: |
           set -o pipefail
@@ -157,7 +163,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/margin.html docs/valuation.html docs/relative_valuation.html docs/buffett.html docs/risk.html docs/sentiment.html docs/index.html sentiment/snapshot.csv
+          git add docs/margin.html docs/valuation.html docs/relative_valuation.html docs/buffett.html docs/risk.html docs/sentiment.html docs/index.html sentiment/snapshot.csv risk_indicator/ratio_snapshot.csv risk_indicator/auto_float_cap.csv
           if git diff --cached --quiet; then
             echo "仓库页面与快照均无变化，跳过提交。" | tee -a logs/workflow.log
             exit 0
@@ -167,7 +173,7 @@ jobs:
           git fetch origin main
           git rebase origin/main
           git push origin HEAD:main
-          echo "已将最新 docs/ 与 sentiment/snapshot.csv 推送回 main 分支。" | tee -a logs/workflow.log
+          echo "已将最新 docs/ 与每日快照推送回 main 分支。" | tee -a logs/workflow.log
       - name: 上传数据与日志（90 天）
         if: always()
         uses: actions/upload-artifact@v4
@@ -180,6 +186,8 @@ jobs:
             data/valuation.json
             data/relative_valuation.json
             sentiment/snapshot.csv
+            risk_indicator/ratio_snapshot.csv
+            risk_indicator/auto_float_cap.csv
             risk_indicator/run.log
             run.log
             logs/workflow.log
