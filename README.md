@@ -11,9 +11,11 @@
 | 相对估值 | `docs/relative_valuation.html` | 韭圈儿 index-data（日频 PE/PB）+ 东方财富中国10年国债收益率 | 八指数五项近五年分位同表：自身 PE、PB，相对沪深300的 PE、PB，以及 ERP |
 | 巴菲特指标 | `docs/buffett.html` | AKShare/乐咕乐股 `stock_buffett_index_lg`；一次返回全历史 | A 股总市值/上年度名义 GDP、十年滚动百分位、三张交互图 |
 | 风险指标 | `docs/risk.html` | 交易所ETF份额×单位净值；2022–2026-12-25同花顺 `float_mv`，此后自动快照中证成分股流通市值并支持校准 | 五年占比双轴图、固定样本P10/P50/P90参考线与最新历史位置 |
-| 门户 | `docs/index.html` | 指向五个独立页面 | 五个模块入口及两个明确标为“待开发”的位置 |
+| 恐慌贪心指标 | `docs/sentiment.html` | 同花顺连涨/连跌3天及以上排行快照 + 新浪A股总数 + 腾讯上证指数 | 恐慌/贪心双轴走势图、P10/P50/P90历史参考线与极值标记 |
+| 大盘拥挤度 | `docs/congestion.html` | 乐咕乐股三条独立口径（`ashares`/`szshares`/`cyshares`）+ 腾讯/新浪/东财八只宽基指数 | 全A股（上证）、深市（深成指）、创业板拥挤度总览、八指数双轴切换与三市场对比 |
+| 门户 | `docs/index.html` | 指向七个可用独立页面 | 七个可用模块入口及一个明确标为“待开发”的位置 |
 
-源程序 `buffett/buffett_indicator_china_original.py` 为用户上传稿，保留作口径参照；门户更新采用 `buffett/fetch.py` 与 `buffett/build.py`，不运行原脚本的 PNG 绘图逻辑。
+源程序 `buffett/buffett_indicator_china_original.py` 与 `congestion/congestion_chart_original.py` 为用户上传稿，保留作口径参照；门户更新分别采用 `buffett/fetch.py` / `buffett/build.py` 与 `congestion/fetch.py` / `congestion/build.py`，CI 不依赖 `matplotlib`。
 
 ### 巴菲特指标口径
 
@@ -21,6 +23,16 @@
 - 每个日期的十年百分位均以该日向前十个日历年（含首尾）的有效比率为样本，同值使用平均秩；有效样本少于 30 日时显示空白。接口目前只给出“日期、收盘价、总市值、GDP”，**没有原脚本描述的近十年百分位列**，故改为本地明确计算。
 - 接口中同一日期完全重复的记录只计一次，冲突日期、非正 GDP/市值、未来日期或非有限数会报错；源站连续超过 14 天未给出新日期也会暂停此次部署。本地实测 8 条完全相同的重复日期。数据日期和百分位样本数在页面中直接显示；不把页面构建日当数据日。
 - 股票市场与经济总量口径受源站修订影响，百分位只是历史位置，不代表统一的高低估阈值。
+
+## 大盘拥挤度：全 A 股、深市与创业板微观结构风险观测
+
+- **三市场独立口径**：同时抓取并维护乐咕乐股三条独立拥挤度数据（2011-09-05 起）：
+  - **全 A 股大盘拥挤度**（`ashares-congestion`）：全部 A 股成交额排名前 5% 个股成交额 ÷ 全部 A 股总成交额，默认对照**上证指数**；
+  - **深市拥挤度**（`szshares-congestion`）：深市前 5% 成交额 ÷ 深市总成交额，默认对照**深证成指**；
+  - **创业板拥挤度**（`cyshares-congestion`）：创业板前 5% 成交额 ÷ 创业板总成交额，默认对照**创业板指**。
+  - 同时增量维护上证指数、深证成指、创业板指、沪深300、中证500、中证1000、上证50、科创50 共 8 只宽基指数（`congestion/index_snapshot.csv`），页面端零网络请求自由切换右轴指数、均线窗口（5/10/20日或原始）与时间范围（近1/3/5/10年/全部）。
+- **缺口防护与自愈回填**：乐咕公开 API 隐藏最近约 50 个交易日数值（但保留日期骨架），网页表格提供最近约 30 个交易日，因此首次建库中间存在约 20 个交易日历史缺口。本模块将缺口显式保留为 `null` 骨架行：图上断线绝不补零或前向填充，移动平均严格要求窗口内全部交易日有效（绝不跨缺口伪造假均线）。GitHub Actions 每日“只进不出”持久化 `congestion/snapshot.csv` 与 `congestion/index_snapshot.csv` 回 `main` 后，未来不再产生新缺口，且既有历史缺口会随 API 窗口逐日推进自动回填补齐。如有历史本地 CSV，也可运行 `python congestion/fetch.py --import-csv <file.csv> --import-market ashares` 校验回填。
+- **健壮性加固**：北京时间（`Asia/Shanghai`）生成 token 与日期偏移容错；动态解析网页表格表头并强制交叉核验 `top5_yi / total_yi * 100` 与拥挤度偏差 ≤ 0.50 个百分点；HTTP 401/403/429/501 限流即停与指数三路熔断回退（新浪单次增量 / 腾讯分页 / 东方财富兜底）；守护线程硬超时与临时文件原子写回；全部源失败时不破坏原快照、不阻断门户其余模块部署。
 
 ## 风险指标：五年ETF占流通市值比例
 
@@ -44,18 +56,18 @@
 
 这是公开仓库 `stone7805/Investment` 的本地工作副本。GitHub Pages 使用 Actions 发布生成的 `docs/`；每次修改须通过相关数据抓取、构建、测试和 `deploy-pages`，再以线上模块实际展示为准。不要上传用户附件原 ZIP（内含二进制依赖和旧样本）；保留 `.github/workflows/update.yml`、`relative_valuation/`、`tests/`、`docs/` 的路径，勿覆盖无关文件。
 
-本次保留“06 / 风险指标”入口与其余模块功能。`.github/workflows/update.yml` 作为唯一部署工作流：推送本地已校验的风险快照和网页时，`preview_push` 构建并部署；定时/手动 Actions 会通过 `risk_indicator/auto_update.py` 自动执行盘后分母快照与 ETF 合成，并将最新 `docs/` 及快照回写 `main`。线上以成功部署后实际显示的截至日期为准。
+本次保留“06 / 风险指标”入口与其余模块功能，并新增“08 / 大盘拥挤度”。`.github/workflows/update.yml` 作为唯一部署工作流：推送本地已校验的快照和网页时，`preview_push` 构建并部署；定时/手动 Actions 会自动抓取全部模块增量并将最新 `docs/` 及快照（含 `congestion/snapshot.csv`、`congestion/index_snapshot.csv`）回写 `main`。线上以成功部署后实际显示的截至日期为准。
 
 操作步骤：
 
 1. 仓库 `Settings → Pages → Source` 保持 **GitHub Actions**。
 2. 在工作副本中审阅 `git diff` 和新增文件，按权限提交、推送到该仓库；若使用网页上传，仅上传本地工作副本中需要修改的源文件与 `docs/` 预览，保持 `.github` 等目录结构。
-3. 风险指标默认每日自动更新，无需手工下载 CSV。如需用同花顺导出文件校准自动日更或历史数据，可在本机运行 `weekly_update.py` 的 `--check-only` 预演与正式生成命令，审阅变更后提交推送。
-4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV、`sentiment/snapshot.csv`、`risk_indicator/ratio_snapshot.csv`、`risk_indicator/auto_float_cap.csv` 和 `run.log`（90 天）。
+3. 风险指标与大盘拥挤度默认每日自动更新，无需手工下载 CSV。如需用同花顺导出文件校准风险指标，可在本机运行 `weekly_update.py` 的 `--check-only` 预演与正式生成命令；如需用本地历史 CSV 回填大盘拥挤度，可运行 `congestion/fetch.py --import-csv`。
+4. 若单个源站接口不通或限流，本次不会部署不完整门户，线上保留上次成功页面。运行记录中的 **Artifacts** 保存 Excel、两类估值 JSON、巴菲特 JSON/CSV、`sentiment/snapshot.csv`、`risk_indicator/ratio_snapshot.csv`、`risk_indicator/auto_float_cap.csv`、`congestion/snapshot.csv`、`congestion/index_snapshot.csv` 和 `run.log`（90 天）。
 
 ## 低频顺序请求与限制
 
-工作流默认在**北京时间周一至周六 09:17**（UTC `17 1 * * 1-6`）与**工作日 15:37**（UTC `37 7 * * 1-5`）触发；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**；相对估值的九只指数（含沪深300）及国债收益率分页串行请求、相邻请求至少 12 秒并增加小幅随机等待，已提供且不超过四天的可信 CSV 可在本地显式 `--seed-dir` 时优先复用（Actions 默认不带此参数）。临时网络错误有限次数退避；当能明确识别 401/403/429 限流错误时停止本次更新，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。** 相对估值的每次更新默认全量下载九条五年序列；如源站有使用条款或配额要求，应以其要求为准。
+工作流默认在**北京时间周一至周六 09:17**（UTC `17 1 * * 1-6`）与**工作日 15:37**（UTC `37 7 * * 1-5`）触发；GitHub 调度不保证准点。为了降低请求密度：两融接口分页串行、页间至少 3 秒；模块之间各等待 10–20 秒；估值清单按顺序抓取，每只指数间隔 8 秒；巴菲特指标**只发一次全历史请求**；大盘拥挤度按顺序抓取全A/深市/创业板（间隔 3 秒），八只宽基指数增量仅拉最近 20 个自然日并支持新浪/腾讯/东财三路熔断回退；相对估值的九只指数（含沪深300）及国债收益率分页串行请求、相邻请求至少 12 秒并增加小幅随机等待，已提供且不超过四天的可信 CSV 可在本地显式 `--seed-dir` 时优先复用（Actions 默认不带此参数）。临时网络错误有限次数退避；当能明确识别 401/403/429/501 限流错误时停止本次更新或熔断对应通道，不通过伪装身份、换代理或高频重试绕过。**这些措施只能减小负载，不能保证不会被源站限制。** 相对估值的每次更新默认全量下载九条五年序列；如源站有使用条款或配额要求，应以其要求为准。
 
 估值页仅查询 `valuation/indexes.json` 中已成功抓取的中证指数代码。目前示例含 930901（动漫游戏）、931140（医药50）、931454（港股通消费）。输入新代码不会直接联网；要新增支持的指数，先扩清单、核对数据源是否返回“滚动市盈率”，再运行工作流。AKShare 升级可能变更函数名或字段，本项目已经兼容当前 `index_hist_csindex`；接口更改时会明确失败而非虚构数值。
 
@@ -69,10 +81,14 @@ python eastmoney_margin_5y_mergechatgpt.py --years 5 --output data/融资融券�
 python valuation/fetch.py --config valuation/indexes.json --output data/valuation.json
 python buffett/fetch.py --years 10 --output data/buffett.json --csv data/buffett_indicator_data.csv
 python relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12  # 含国债收益率串行分页抓取；仅本地验证可传 --yield-seed data/cn_10y.csv
+python congestion/fetch.py --snapshot congestion/snapshot.csv --index-snapshot congestion/index_snapshot.csv
 python build_site.py --input data/融资融券近五年合并分析.xlsx --output docs/margin.html
 python valuation/build.py --input data/valuation.json --output docs/valuation.html
 python buffett/build.py --input data/buffett.json --output docs/buffett.html
 python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
+python congestion/build.py --snapshot congestion/snapshot.csv --index-snapshot congestion/index_snapshot.csv --output docs/congestion.html
+# 可选本地静态 PNG 出图（需安装 matplotlib）：
+# python congestion/make_chart.py --market cyshares --index 创业板指 --years 5 --offline
 # 每周更新风险页：先检查，再生成本机文件；没有同花顺新文件时跳过这两行
 python risk_indicator/weekly_update.py "你下载的市值文件.csv" --check-only
 # 仅对你已核实、差异超过0.1%的历史日期增加 --confirm-revision-date
@@ -93,4 +109,6 @@ python -m unittest discover -s tests -v
 - `buffett/buffett_indicator_china_original.py`, `buffett/fetch.py`, `buffett/template.html`, `buffett/build.py`：原稿备份、低频抓取、百分位计算和看板。
 - `relative_valuation/indexes.json`, `core.py`, `fetch.py`, `upgrade_cache.py`, `template.html`, `build.py`：八指数五项分位、国债收益率顺序抓取/本地旧缓存升级及静态页。
 - `risk_indicator/ratio_snapshot.csv`, `market_cap_history.csv`, `auto_float_cap.csv`, `fetch_etf.py`, `auto_update.py`, `weekly_update.py`, `build.py`, `template.html`, `docs/risk.html`：已保存比例、同花顺三列市值历史与自动盘后流通市值快照、ETF同日采集、每日两阶段自动更新、可选同花顺CSV校准和0.1%修订门禁、分位计算与静态风险页。
+- `sentiment/snapshot.csv`, `fetch.py`, `build.py`, `template.html`, `make_charts.py`, `docs/sentiment.html`：恐慌贪心指标快照、自动抓取与交互页。
+- `congestion/congestion_chart_original.py`, `snapshot.csv`, `index_snapshot.csv`, `fetch.py`, `build.py`, `template.html`, `make_chart.py`, `docs/congestion.html`：大盘拥挤度（全A/深市/创业板）原稿备份、持久化快照、自愈回填抓取、缺口感知统计校验、交互页与可选本地出图脚本。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。

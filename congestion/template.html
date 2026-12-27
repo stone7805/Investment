@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="大盘拥挤度风险观测指标：全A股（上证指数）、深市（深证成指）、创业板（创业板指）成交额前5%占比及八只宽基指数双轴交互对照">
+<title>大盘拥挤度｜风险观测指标 · 数据观察</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js" defer></script>
+<style>
+:root{
+  --ink:#101014;--muted:#52525b;--paper:#fff;--soft:#f6f6f3;--line:#dedee2;
+  --lime:#d9f56f;--lilac:#e6ddff;--cream:#fff4de;--mint:#d9f4e6;--coral:#ffc8b8;
+  --navy:#242353;--rose:#b82e3f;--amber:#b45309;--green:#1e6f4c;--blue:#175e9f;
+  --radius:24px;--pill:50px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:350 17px/1.52 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+a{color:inherit}
+button{font:inherit;cursor:pointer}
+nav{position:sticky;top:0;z-index:10;background:var(--paper);border-bottom:1px solid var(--line)}
+.wrap{max-width:1240px;margin:auto;padding:0 28px}
+.navin{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
+.brand{font-weight:700;text-decoration:none;font-size:20px;letter-spacing:-.4px}
+.navlinks{display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 18px;background:var(--ink);color:#fff;border-radius:var(--pill);text-decoration:none;font-size:14px;font-weight:480}
+.pill.light{background:var(--soft);color:var(--ink)}
+header.hero{padding:64px 0 42px}
+.eyebrow{font:400 12px/1.3 ui-monospace,"SF Mono",monospace;letter-spacing:.65px;text-transform:uppercase;color:var(--muted)}
+h1{font-size:clamp(40px,6.4vw,76px);font-weight:350;line-height:1.05;letter-spacing:-1.5px;margin:16px 0 20px}
+h2{font-size:clamp(26px,3.4vw,42px);font-weight:380;line-height:1.15;letter-spacing:-.7px;margin:8px 0 18px}
+.lead{max-width:860px;font-size:clamp(18px,2.1vw,23px);font-weight:350;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.meta span{border:1px solid var(--line);border-radius:var(--pill);padding:7px 13px;font-size:13px;background:var(--paper)}
+.panel{border-radius:var(--radius);padding:36px;margin-bottom:40px}
+.lime{background:var(--lime)}
+.lilac{background:var(--lilac)}
+.cream{background:var(--cream)}
+.section{margin-bottom:54px}
+.section-desc{max-width:900px;font-size:15px;color:#27272a;margin:0 0 20px}
+.market-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.mcard{background:var(--paper);border-radius:18px;padding:22px;border:2px solid transparent;text-align:left;display:flex;flex-direction:column;gap:10px;transition:transform .16s,border-color .16s,box-shadow .16s;width:100%}
+.mcard:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(16,16,20,.08)}
+.mcard.active{border-color:var(--ink);box-shadow:0 6px 20px rgba(16,16,20,.10)}
+.mcard-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mcard-title{font-size:18px;font-weight:600}
+.badge{display:inline-flex;align-items:center;border-radius:var(--pill);padding:3px 10px;font-size:12px;font-weight:560}
+.badge.normal{background:#e4f5ec;color:#145c3c}
+.badge.elevated{background:#fef0d6;color:#9a4a06}
+.badge.warning{background:#fde2e5;color:#9f1d2e}
+.mcard-main{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.mcard-main strong{font-size:clamp(28px,3.2vw,38px);font-weight:600;line-height:1.1}
+.mcard-main span{font-size:14px;color:var(--muted)}
+.mcard-meta{font-size:13px;color:#3f3f46;line-height:1.55;border-top:1px solid var(--line);padding-top:10px;margin-top:2px}
+.gap-banner{margin-top:18px;padding:14px 18px;border-radius:14px;background:rgba(255,255,255,.82);border:1px solid rgba(16,16,20,.15);font-size:14px;line-height:1.55}
+.control-bar{display:flex;flex-direction:column;gap:14px;margin-bottom:20px}
+.control-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.control-label{font-size:13px;font-weight:600;color:#27272a;min-width:92px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid rgba(16,16,20,.32);border-radius:var(--pill);background:var(--paper);color:var(--ink);padding:7px 15px;min-height:38px;font-size:14px;transition:background .12s,color .12s}
+.chip.active,.chip[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:22px}
+.kpi{background:var(--soft);border:1px solid var(--line);border-radius:16px;padding:18px;min-width:0}
+.kpi small{display:block;font-size:13px;color:var(--muted)}
+.kpi strong{display:block;font-size:clamp(20px,2.2vw,28px);font-weight:580;margin:6px 0 4px;overflow-wrap:anywhere}
+.kpi em{display:block;font-size:12px;font-style:normal;color:#3f3f46;line-height:1.45}
+.chartbox{border:1px solid var(--line);border-radius:var(--radius);padding:16px;background:var(--paper)}
+.chart{height:520px;width:100%}
+.chart.compare{height:430px}
+.fallback{background:var(--soft);padding:18px;border-radius:14px;font-size:14px;margin:12px 0 0}
+.status-line{font-size:14px;color:var(--muted);margin:10px 0 0;min-height:22px}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:820px}
+th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:var(--soft);font-weight:600}
+td.num{text-align:right}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--cream)}
+.row-btn{border:0;background:transparent;text-decoration:underline;padding:4px 0;color:var(--ink);font-weight:560}
+.note{max-width:980px;font-size:15px;line-height:1.68;padding-left:20px;margin:0}
+.note li{margin:9px 0}
+code{font-family:ui-monospace,"SF Mono",monospace;font-size:0.9em;background:rgba(16,16,20,.06);padding:1px 5px;border-radius:5px}
+footer{border-top:1px solid var(--line);padding:28px 0 56px;font-size:13px;color:var(--muted)}
+@media(max-width:960px){
+  .market-cards{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:640px){
+  .wrap{padding:0 16px}
+  .navlinks .pill.light{display:none}
+  header.hero{padding:42px 0 30px}
+  .panel{padding:22px 16px;border-radius:0;margin-left:-16px;margin-right:-16px}
+  .kpis{grid-template-columns:1fr 1fr}
+  .kpi{padding:13px}
+  .chart{height:410px}
+  .chart.compare{height:360px}
+  .chartbox{padding:8px}
+  .control-label{min-width:100%}
+}
+@media(prefers-reduced-motion:reduce){.mcard{transition:none}}
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap navin">
+    <a class="brand" href="index.html">◉ 数据观察</a>
+    <div class="navlinks">
+      <a class="pill light" href="risk.html">ETF风险指标 ↗</a>
+      <a class="pill light" href="sentiment.html">恐慌贪心 ↗</a>
+      <a class="pill light" href="#method">数据口径</a>
+      <a class="pill" href="index.html">返回门户首页 ↗</a>
+    </div>
+  </div>
+</nav>
+
+<main class="wrap">
+  <header class="hero">
+    <div class="eyebrow">MARKET CONGESTION / MICROSTRUCTURE RISK</div>
+    <h1>成交越集中，<br>结构越拥挤。</h1>
+    <p class="lead">追踪成交额排名前 5% 个股占市场总成交额的比例：同步覆盖<strong>全 A 股（上证指数）、深市（深证成指）、创业板（创业板指）</strong>三条独立拥挤度曲线，并支持切换八只宽基指数与均线窗口进行双轴风险观测。</p>
+    <div class="meta">
+      <span id="meta-window">样本读取中</span>
+      <span>警戒参考线：50%</span>
+      <span>来源：乐咕乐股 · 腾讯行情</span>
+      <span>仅供研究 · 非实时</span>
+    </div>
+  </header>
+
+  <section class="panel lime" aria-label="三大市场最新拥挤度读数">
+    <div class="eyebrow">SNAPSHOT / 01</div>
+    <h2>三大市场最新拥挤度总览</h2>
+    <div class="market-cards" id="market-cards"></div>
+    <div class="gap-banner" id="gap-banner" hidden></div>
+  </section>
+
+  <section class="section" id="explorer" aria-label="双轴走势图交互观测">
+    <div class="eyebrow">DUAL-AXIS EXPLORER / 02</div>
+    <h2 id="main-title">拥挤度 × 指数 · 双轴交互走势图</h2>
+    <p class="section-desc">左轴显示所选市场拥挤度（浅灰原始日频 + 深红 N 日均线 + 50% 警戒线 / 40% 关注线），右轴显示可自由切换的宽基指数收盘点位。切换市场时默认联动对应基准指数；所有切换均在本地浏览器完成，不发送外部请求。</p>
+
+    <div class="panel lilac" style="padding:24px 28px;margin-bottom:22px">
+      <div class="control-bar">
+        <div class="control-row">
+          <span class="control-label">拥挤度口径</span>
+          <div class="chips" id="market-chips" role="group" aria-label="选择拥挤度市场"></div>
+        </div>
+        <div class="control-row">
+          <span class="control-label">右轴对照指数</span>
+          <div class="chips" id="index-chips" role="group" aria-label="选择右轴对照指数"></div>
+        </div>
+        <div class="control-row">
+          <span class="control-label">均线与区间</span>
+          <div class="chips" id="ma-chips" role="group" aria-label="选择移动平均窗口"></div>
+          <div class="chips" id="range-chips" role="group" aria-label="选择显示时间范围"></div>
+        </div>
+      </div>
+      <p class="status-line" id="status-line" role="status"></p>
+    </div>
+
+    <div class="kpis" id="active-kpis"></div>
+
+    <div class="chartbox">
+      <div class="chart" id="main-chart" role="img" aria-label="大盘拥挤度与宽基指数双轴交互趋势图"></div>
+      <p class="fallback" id="main-fallback" hidden>图表库 ECharts 暂未加载；请检查网络后刷新查看交互图，上方读数与下方汇总表仍可直接阅读。</p>
+    </div>
+  </section>
+
+  <section class="section" id="compare" aria-label="三大市场拥挤度横向对比">
+    <div class="eyebrow">CROSS-MARKET / 03</div>
+    <h2>全 A 股 vs 深市 vs 创业板 · 拥挤度同图对比</h2>
+    <p class="section-desc">将三条独立市场拥挤度曲线叠加在同一坐标系下（跟随上方所选均线窗口与时间区间），直观比较交易集中度是在全市场普遍升温，还是局部集中在深市成长或创业板小盘。</p>
+    <div class="chartbox">
+      <div class="chart compare" id="compare-chart" role="img" aria-label="全A股、深市、创业板三条拥挤度曲线对比图"></div>
+      <p class="fallback" id="compare-fallback" hidden>图表库 ECharts 暂未加载；请联网刷新查看多市场对比图。</p>
+    </div>
+  </section>
+
+  <section class="section" id="summary-table" aria-label="历史统计总览表">
+    <div class="eyebrow">HISTORICAL STATS / 04</div>
+    <h2>三市场历史分布与警戒频次汇总</h2>
+    <p class="section-desc">P10／P50／P90 为全历史有效样本线性插值分位，点击市场名称可快速切回主图查看双轴细节。</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>拥挤度口径</th>
+            <th>最新有效日</th>
+            <th class="num">有效 / 缺口</th>
+            <th class="num">当日原始</th>
+            <th class="num">5日均线</th>
+            <th class="num">历史分位</th>
+            <th class="num">P10 / P50 / P90</th>
+            <th class="num">历史最高（日期）</th>
+            <th class="num">≥50% (原始/MA5)</th>
+          </tr>
+        </thead>
+        <tbody id="stats-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel cream" id="method" aria-label="数据口径与健壮性说明">
+    <div class="eyebrow">DATA &amp; METHOD / 05</div>
+    <h2>指标口径、自动更新与风险提示</h2>
+    <ul class="note">
+      <li><strong>公式定义</strong>：拥挤度（%）= 对应市场成交额排名前 5% 个股的成交额之和 ÷ 该市场全部股票总成交额 × 100。本页同时维护乐咕乐股三条独立口径：<strong>全 A 股（大盘拥挤度）</strong>、<strong>深市拥挤度</strong>（含深市主板/创业板）、<strong>创业板拥挤度</strong>；三者分别以<strong>上证指数、深证成指、创业板指</strong>为默认对照基准，并支持切换沪深300、中证500、中证1000、上证50、科创50（共 8 只宽基指数）。</li>
+      <li><strong>风险观测区间</strong>：传统经验观察将 <code>&lt; 40%</code> 视为交易相对分散、微观结构正常；<code>40%–50%</code> 为交易集中度上升、需关注局部过热；<code>≥ 50%</code> 为结构拥挤风险提示区。<strong>重要提醒</strong>：接近或突破 50% 仅表示交易高度集中、微观结构脆弱度上升，历史样本后续既可能出现牛转熊或回调，也可能表现为牛市延续或大小盘风格切换，<strong>不可单独作为顶部判断或买卖择时信号</strong>。</li>
+      <li><strong>缺口处理与自动自愈回填机制</strong>：乐咕乐股公开 JSON 接口默认隐藏最近约 50 个交易日的数值（但保留交易日期骨架），网页表格公开最近约 30 个交易日，因此首次建库时中间存在约 20 个交易日的历史缺口。本模块坚持<strong>严格真实口径</strong>：缺口日显式置空、图上断线绝不补零或前向填充；移动平均（5/10/20日）要求窗口内全部交易日均有效，绝不跨缺口伪造假均线。工作流每日增量持久化快照回仓库后，未来不再产生新缺口，早期历史缺口也将随接口 50 日窗口逐日推进自动回填补齐。</li>
+      <li><strong>健壮性与自动更新</strong>：由 GitHub Actions 按低频顺序自动执行（与门户其余模块共享调度），采用北京时间校验、401/403/429 限流即停、成交额比值交叉核验（偏差门禁 ±0.5 个百分点）、指数三路容错（腾讯主力 → 新浪备选 → 东方财富兜底）与原子文件替换。若源站临时不可用，页面保留最后有效交易日，不以空值覆盖线上数据。</li>
+      <li><strong>历史分位口径</strong>：P10／P50／P90 采用 <code>(N − 1) × q</code> 线性插值；最新历史分位为样本中 <code>≤ 最新值</code> 的有效交易日占比。左轴百分比与右轴指数点位量纲不同，不可直接比较纵轴绝对高度。本页仅供研究参考，不构成任何投资建议。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap">数据观察 · 大盘拥挤度风险观测指标｜请以各市场标注的“最新有效交易日”为准，不以页面打开或构建时间当交易日。</footer>
+
+<script>
+const D = /*__CONGESTION_DATA__*/{};
+const fmt = (v, d = 2) => (v == null || !Number.isFinite(Number(v)))
+  ? '—'
+  : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (v, d = 2) => (v == null || !Number.isFinite(Number(v))) ? '—' : Number(v).toFixed(d) + '%';
+
+const MA_OPTIONS = [
+  { val: 5, label: '5日均线' },
+  { val: 10, label: '10日均线' },
+  { val: 20, label: '20日均线' },
+  { val: 1, label: '仅原始' },
+];
+const RANGE_OPTIONS = [
+  { val: 1, label: '近1年' },
+  { val: 3, label: '近3年' },
+  { val: 5, label: '近5年' },
+  { val: 10, label: '近10年' },
+  { val: 0, label: '全部' },
+];
+const MARKET_COLORS = {
+  ashares: '#b82e3f',
+  szshares: '#175e9f',
+  cyshares: '#1e6f4c',
+};
+
+const state = {
+  market: 'ashares',
+  indexCode: '000001.SH',
+  ma: 5,
+  years: 5,
+};
+const charts = {};
+
+function gapAwareMA(values, window) {
+  const w = Math.max(1, Number(window) | 0);
+  const out = new Array(values.length).fill(null);
+  if (w === 1) return values.slice();
+  let acc = 0;
+  let run = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v == null) {
+      acc = 0;
+      run = 0;
+      continue;
+    }
+    acc += v;
+    run += 1;
+    if (run > w) {
+      acc -= values[i - w];
+      run = w;
+    }
+    if (run === w) {
+      out[i] = +(acc / w).toFixed(2);
+    }
+  }
+  return out;
+}
+
+function getSliceStartIndex(dates, years) {
+  if (!years || !dates.length) return 0;
+  const last = dates[dates.length - 1];
+  const d = new Date(last + 'T00:00:00');
+  d.setFullYear(d.getFullYear() - years);
+  const cut = d.toISOString().slice(0, 10);
+  let idx = 0;
+  while (idx < dates.length && dates[idx] < cut) idx++;
+  return idx;
+}
+
+function makeKpi(label, value, foot) {
+  const el = document.createElement('div');
+  el.className = 'kpi';
+  const sm = document.createElement('small');
+  sm.textContent = label;
+  const st = document.createElement('strong');
+  st.textContent = value;
+  const em = document.createElement('em');
+  em.textContent = foot;
+  el.append(sm, st, em);
+  return el;
+}
+
+function renderMarketCards() {
+  const wrap = document.getElementById('market-cards');
+  const cards = D.market_order.map(mkey => {
+    const m = D.markets[mkey];
+    const s = m.stats;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mcard' + (state.market === mkey ? ' active' : '');
+    btn.dataset.market = mkey;
+    btn.setAttribute('aria-pressed', String(state.market === mkey));
+
+    const head = document.createElement('div');
+    head.className = 'mcard-head';
+    const title = document.createElement('span');
+    title.className = 'mcard-title';
+    title.textContent = `${m.short_name} · ${m.benchmark_name}`;
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + s.status_code;
+    badge.textContent = s.status_code === 'warning' ? '≥50% 警戒'
+      : (s.status_code === 'elevated' ? '40–50% 偏高' : '<40% 正常');
+    head.append(title, badge);
+
+    const main = document.createElement('div');
+    main.className = 'mcard-main';
+    const strong = document.createElement('strong');
+    strong.textContent = s.latest_ma5 != null ? pct(s.latest_ma5) : pct(s.latest_raw);
+    const sub = document.createElement('span');
+    sub.textContent = s.latest_ma5 != null
+      ? `5日均线（当日 ${pct(s.latest_raw)}）`
+      : '当日原始拥挤度';
+    main.append(strong, sub);
+
+    const meta = document.createElement('div');
+    meta.className = 'mcard-meta';
+    const amtText = (s.latest_top5_yi != null && s.latest_total_yi != null)
+      ? `前5%成交 ${fmt(s.latest_top5_yi, 1)} / 总成交 ${fmt(s.latest_total_yi, 1)} 亿元`
+      : '成交额分项暂缺';
+    meta.innerHTML =
+      `截至 <strong>${s.end}</strong> · 历史分位 <strong>${fmt(s.latest_rank_pct, 1)}%</strong>（P10/P50/P90：${fmt(s.p10,1)}/${fmt(s.p50,1)}/${fmt(s.p90,1)}%）<br>` +
+      `${amtText}<br>` +
+      `${m.benchmark_name}收盘 <strong>${fmt(s.latest_close, 2)}</strong> · 有效样本 ${fmt(s.valid_count, 0)} 日`;
+
+    btn.append(head, main, meta);
+    btn.addEventListener('click', () => {
+      state.market = mkey;
+      state.indexCode = m.benchmark_code;
+      syncUI();
+      document.getElementById('explorer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return btn;
+  });
+  wrap.replaceChildren(...cards);
+
+  // 透明呈现缺口信息（如果存在待自动回填区间）
+  const gapNotes = [];
+  D.market_order.forEach(mkey => {
+    const m = D.markets[mkey];
+    const recentGaps = (m.stats.gap_ranges || []).filter(g => g.count >= 3);
+    if (recentGaps.length) {
+      const desc = recentGaps.map(g => `${g.start} ~ ${g.end}（${g.count}日）`).join('、');
+      gapNotes.push(`${m.short_name}：${desc}`);
+    }
+  });
+  const banner = document.getElementById('gap-banner');
+  if (gapNotes.length) {
+    banner.hidden = false;
+    banner.innerHTML =
+      `<strong>历史缺口透明说明：</strong>由于乐咕公开 API 隐藏最近约 50 个交易日、网页表格提供最近约 30 个交易日，以下区间暂缺拥挤度原始值（${gapNotes.join('；')}）。` +
+      `本页在缺口处严格<strong>断线留空、绝不跨缺口计算均线</strong>；GitHub Actions 每日自动增量持久化后，未来不再新增缺口，既有缺口亦随 API 窗口逐日推进自动回填补齐。`;
+  } else {
+    banner.hidden = true;
+  }
+}
+
+function renderControls() {
+  const mkWrap = document.getElementById('market-chips');
+  mkWrap.replaceChildren(...D.market_order.map(mkey => {
+    const m = D.markets[mkey];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state.market === mkey ? ' active' : '');
+    b.setAttribute('aria-pressed', String(state.market === mkey));
+    b.textContent = m.short_name;
+    b.addEventListener('click', () => {
+      state.market = mkey;
+      state.indexCode = m.benchmark_code;
+      syncUI();
+    });
+    return b;
+  }));
+
+  const idxWrap = document.getElementById('index-chips');
+  idxWrap.replaceChildren(...D.index_order.map(code => {
+    const idx = D.indexes[code];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state.indexCode === code ? ' active' : '');
+    b.setAttribute('aria-pressed', String(state.indexCode === code));
+    b.textContent = idx.name;
+    b.addEventListener('click', () => {
+      state.indexCode = code;
+      syncUI();
+    });
+    return b;
+  }));
+
+  const maWrap = document.getElementById('ma-chips');
+  maWrap.replaceChildren(...MA_OPTIONS.map(opt => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state.ma === opt.val ? ' active' : '');
+    b.setAttribute('aria-pressed', String(state.ma === opt.val));
+    b.textContent = opt.label;
+    b.addEventListener('click', () => {
+      state.ma = opt.val;
+      syncUI();
+    });
+    return b;
+  }));
+
+  const rangeWrap = document.getElementById('range-chips');
+  rangeWrap.replaceChildren(...RANGE_OPTIONS.map(opt => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state.years === opt.val ? ' active' : '');
+    b.setAttribute('aria-pressed', String(state.years === opt.val));
+    b.textContent = opt.label;
+    b.addEventListener('click', () => {
+      state.years = opt.val;
+      syncUI();
+    });
+    return b;
+  }));
+}
+
+function renderActiveKpis() {
+  const m = D.markets[state.market];
+  const s = m.stats;
+  const idx = D.indexes[state.indexCode];
+  const fullMa = gapAwareMA(m.pct, state.ma);
+  let latestMaVal = null;
+  for (let i = fullMa.length - 1; i >= 0; i--) {
+    if (fullMa[i] != null) { latestMaVal = fullMa[i]; break; }
+  }
+  const maTitle = state.ma === 1 ? '最新原始拥挤度' : `最新拥挤度（${state.ma}日均线）`;
+  const maFoot = state.ma === 1
+    ? `截至 ${s.end} · ${s.status_label}`
+    : `当日原始 ${pct(s.latest_raw)} · ${s.status_label}`;
+
+  document.getElementById('main-title').textContent = `${m.short_name}拥挤度 × ${idx.name} · 双轴走势图`;
+  document.getElementById('status-line').textContent =
+    `当前视图：左轴 ${m.name}（${state.ma === 1 ? '日频原始' : state.ma + '日均线'}），右轴 ${idx.name}（${idx.code}，有效 ${fmt(idx.valid_count, 0)} 日，截至 ${idx.latest_date || '—'}）。`;
+
+  document.getElementById('active-kpis').replaceChildren(
+    makeKpi(maTitle, pct(latestMaVal), maFoot),
+    makeKpi('历史分位（全历史）', `${fmt(s.latest_rank_pct, 1)}%`,
+      `P10/P50/P90：${fmt(s.p10,1)}/${fmt(s.p50,1)}/${fmt(s.p90,1)}% · 最高 ${pct(s.max)} (${s.max_date})`),
+    makeKpi('前5% / 总成交（亿元）',
+      s.latest_top5_yi != null ? `${fmt(s.latest_top5_yi, 0)} / ${fmt(s.latest_total_yi, 0)}` : '—',
+      `最新有效日 ${s.end} · ≥50% 共 ${s.over_warn_raw_days} 日（MA5: ${s.over_warn_ma5_days} 日）`),
+    makeKpi(`${idx.name}最新收盘`, fmt(idx.latest_close, 2),
+      `代码 ${idx.code} · 指数有效日 ${idx.start || '—'} ~ ${idx.latest_date || '—'}`)
+  );
+}
+
+function renderMainChart() {
+  if (!window.echarts) {
+    document.getElementById('main-fallback').hidden = false;
+    return;
+  }
+  const el = document.getElementById('main-chart');
+  charts.main = charts.main || echarts.init(el);
+
+  const m = D.markets[state.market];
+  const idx = D.indexes[state.indexCode];
+  const fullMa = gapAwareMA(m.pct, state.ma);
+  const startIdx = getSliceStartIndex(D.dates, state.years);
+
+  const dates = D.dates.slice(startIdx);
+  const rawSlice = m.pct.slice(startIdx);
+  const maSlice = fullMa.slice(startIdx);
+  const top5Slice = m.top5_yi.slice(startIdx);
+  const totalSlice = m.total_yi.slice(startIdx);
+  const idxSlice = idx.closes.slice(startIdx);
+
+  const validVals = rawSlice.filter(v => v != null);
+  const maxY = Math.max(60, Math.ceil((validVals.length ? Math.max(...validVals) : 60) / 5) * 5 + 5);
+  const minY = Math.max(0, Math.floor((validVals.length ? Math.min(...validVals) : 15) / 5) * 5 - 5);
+
+  const series = [];
+  if (state.ma > 1) {
+    series.push({
+      name: `${m.short_name}拥挤度(原始)`,
+      type: 'line',
+      yAxisIndex: 0,
+      showSymbol: false,
+      connectNulls: false,
+      sampling: 'lttb',
+      data: rawSlice,
+      lineStyle: { width: 1.0, color: '#c4c4cc' },
+      itemStyle: { color: '#c4c4cc' },
+      z: 1,
+    });
+  }
+  series.push({
+    name: state.ma === 1 ? `${m.short_name}拥挤度(原始)` : `${m.short_name}拥挤度(${state.ma}日均线)`,
+    type: 'line',
+    yAxisIndex: 0,
+    showSymbol: false,
+    connectNulls: false,
+    sampling: 'lttb',
+    data: maSlice,
+    lineStyle: { width: 2.2, color: '#b82e3f' },
+    itemStyle: { color: '#b82e3f' },
+    z: 3,
+    markLine: {
+      symbol: 'none',
+      silent: true,
+      data: [
+        {
+          name: '警戒线',
+          yAxis: D.warn_level,
+          lineStyle: { color: '#d97706', type: 'dashed', width: 1.6 },
+          label: {
+            show: true,
+            formatter: `警戒线 ${D.warn_level}%`,
+            position: 'insideStartTop',
+            color: '#b45309',
+            backgroundColor: 'rgba(255,255,255,0.88)',
+            padding: [2, 6],
+            borderRadius: 4,
+          },
+        },
+        {
+          name: '关注线',
+          yAxis: D.watch_level,
+          lineStyle: { color: '#71717a', type: 'dotted', width: 1.2 },
+          label: {
+            show: true,
+            formatter: `关注线 ${D.watch_level}%`,
+            position: 'insideStartBottom',
+            color: '#52525b',
+            backgroundColor: 'rgba(255,255,255,0.88)',
+            padding: [2, 6],
+            borderRadius: 4,
+          },
+        },
+      ],
+    },
+    markArea: {
+      silent: true,
+      itemStyle: { color: 'rgba(184,46,63,0.06)' },
+      data: [[{ yAxis: D.warn_level }, { yAxis: maxY }]],
+    },
+  });
+  series.push({
+    name: `${idx.name}（点）`,
+    type: 'line',
+    yAxisIndex: 1,
+    showSymbol: false,
+    connectNulls: false,
+    sampling: 'lttb',
+    data: idxSlice,
+    lineStyle: { width: 1.6, color: '#242353' },
+    itemStyle: { color: '#242353' },
+    z: 2,
+  });
+
+  charts.main.setOption({
+    animation: false,
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      axisPointer: { type: 'cross' },
+      formatter: items => {
+        const i = items[0]?.dataIndex;
+        if (i == null) return '';
+        const d = dates[i];
+        const raw = rawSlice[i];
+        const ma = maSlice[i];
+        const t5 = top5Slice[i];
+        const tot = totalSlice[i];
+        const cl = idxSlice[i];
+        const lines = [`<strong>${d}</strong>`];
+        if (raw == null) {
+          lines.push(`${m.short_name}拥挤度：<em>缺失（待自动回填）</em>`);
+        } else {
+          lines.push(`${m.short_name}拥挤度（原始）：<strong>${pct(raw)}</strong>`);
+          if (state.ma > 1) {
+            lines.push(`${m.short_name} ${state.ma}日均线：<strong>${ma == null ? '窗口含缺口不计算' : pct(ma)}</strong>`);
+          }
+          if (t5 != null && tot != null) {
+            lines.push(`前5% / 总成交额：${fmt(t5, 1)} / ${fmt(tot, 1)} 亿元`);
+          }
+        }
+        lines.push(`${idx.name}：<strong>${cl == null ? '暂无行情' : fmt(cl, 2) + ' 点'}</strong>`);
+        return lines.join('<br>');
+      },
+    },
+    legend: { top: 8, type: 'scroll' },
+    grid: { top: 72, left: 66, right: 72, bottom: 78 },
+    xAxis: { type: 'category', boundaryGap: false, data: dates, axisLabel: { hideOverlap: true } },
+    yAxis: [
+      {
+        type: 'value',
+        name: '拥挤度 (%)',
+        min: minY,
+        max: maxY,
+        axisLabel: { formatter: '{value}%', color: '#b82e3f' },
+        nameTextStyle: { color: '#b82e3f' },
+      },
+      {
+        type: 'value',
+        name: `${idx.name}（点）`,
+        scale: true,
+        axisLabel: { color: '#242353' },
+        nameTextStyle: { color: '#242353' },
+      },
+    ],
+    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 16, height: 22 }],
+    series,
+  }, true);
+}
+
+function renderCompareChart() {
+  if (!window.echarts) {
+    document.getElementById('compare-fallback').hidden = false;
+    return;
+  }
+  const el = document.getElementById('compare-chart');
+  charts.compare = charts.compare || echarts.init(el);
+
+  const startIdx = getSliceStartIndex(D.dates, state.years);
+  const dates = D.dates.slice(startIdx);
+  const suffix = state.ma === 1 ? '原始' : `${state.ma}日均线`;
+
+  const series = D.market_order.map((mkey, i) => {
+    const m = D.markets[mkey];
+    const lineData = gapAwareMA(m.pct, state.ma).slice(startIdx);
+    const sObj = {
+      name: `${m.short_name}拥挤度（${suffix}）`,
+      type: 'line',
+      showSymbol: false,
+      connectNulls: false,
+      sampling: 'lttb',
+      data: lineData,
+      lineStyle: { width: mkey === state.market ? 2.5 : 1.7, color: MARKET_COLORS[mkey] },
+      itemStyle: { color: MARKET_COLORS[mkey] },
+      z: mkey === state.market ? 4 : 2,
+    };
+    if (i === 0) {
+      sObj.markLine = {
+        symbol: 'none',
+        silent: true,
+        data: [
+          {
+            name: '警戒线',
+            yAxis: D.warn_level,
+            lineStyle: { color: '#d97706', type: 'dashed', width: 1.5 },
+            label: {
+              show: true,
+              formatter: `警戒线 ${D.warn_level}%`,
+              position: 'insideStartTop',
+              color: '#b45309',
+              backgroundColor: 'rgba(255,255,255,0.88)',
+              padding: [2, 6],
+              borderRadius: 4,
+            },
+          },
+          {
+            name: '关注线',
+            yAxis: D.watch_level,
+            lineStyle: { color: '#71717a', type: 'dotted', width: 1.2 },
+            label: {
+              show: true,
+              formatter: `关注线 ${D.watch_level}%`,
+              position: 'insideStartBottom',
+              color: '#52525b',
+              backgroundColor: 'rgba(255,255,255,0.88)',
+              padding: [2, 6],
+              borderRadius: 4,
+            },
+          },
+        ],
+      };
+    }
+    return sObj;
+  });
+
+  charts.compare.setOption({
+    animation: false,
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      valueFormatter: v => v == null ? '缺失/含缺口' : pct(v),
+    },
+    legend: { top: 8, type: 'scroll' },
+    grid: { top: 68, left: 62, right: 32, bottom: 76 },
+    xAxis: { type: 'category', boundaryGap: false, data: dates, axisLabel: { hideOverlap: true } },
+    yAxis: { type: 'value', name: '拥挤度 (%)', scale: true, axisLabel: { formatter: '{value}%' } },
+    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 14, height: 22 }],
+    series,
+  }, true);
+}
+
+function renderSummaryTable() {
+  const tbody = document.getElementById('stats-tbody');
+  tbody.replaceChildren(...D.market_order.map(mkey => {
+    const m = D.markets[mkey];
+    const s = m.stats;
+    const tr = document.createElement('tr');
+
+    const tdName = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'row-btn';
+    btn.textContent = `${m.short_name}（${m.benchmark_name}）`;
+    btn.addEventListener('click', () => {
+      state.market = mkey;
+      state.indexCode = m.benchmark_code;
+      syncUI();
+      document.getElementById('explorer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    tdName.append(btn);
+
+    const cells = [
+      [s.end, ''],
+      [`${fmt(s.valid_count, 0)} / ${s.gap_count}`, 'num'],
+      [pct(s.latest_raw), 'num'],
+      [pct(s.latest_ma5), 'num'],
+      [`${fmt(s.latest_rank_pct, 1)}%`, 'num'],
+      [`${fmt(s.p10, 1)} / ${fmt(s.p50, 1)} / ${fmt(s.p90, 1)}%`, 'num'],
+      [`${pct(s.max)} (${s.max_date})`, 'num'],
+      [`${s.over_warn_raw_days} / ${s.over_warn_ma5_days}`, 'num'],
+    ];
+    tr.append(tdName);
+    cells.forEach(([txt, cls]) => {
+      const td = document.createElement('td');
+      if (cls) td.className = cls;
+      td.textContent = txt;
+      tr.append(td);
+    });
+    return tr;
+  }));
+}
+
+function syncUI() {
+  try {
+    history.replaceState(null, '', `#${encodeURIComponent(state.market)}|${encodeURIComponent(state.indexCode)}`);
+  } catch (_) {}
+  renderMarketCards();
+  renderControls();
+  renderActiveKpis();
+  renderMainChart();
+  renderCompareChart();
+}
+
+function init() {
+  if (!D || D.schema !== 1 || !Array.isArray(D.dates) || !D.dates.length) {
+    document.getElementById('status-line').textContent = '拥挤度数据未就绪，本页未发布新结论。';
+    return;
+  }
+  document.getElementById('meta-window').textContent =
+    `${D.start} — ${D.end} · 交易日历 ${fmt(D.calendar_count, 0)} 日`;
+
+  // 支持 URL hash 定位（如 #cyshares 或 #ashares|000300.SH）
+  try {
+    const rawHash = decodeURIComponent(location.hash.slice(1));
+    if (rawHash) {
+      const [mk, idx] = rawHash.split('|');
+      if (mk && D.markets[mk]) {
+        state.market = mk;
+        state.indexCode = D.markets[mk].benchmark_code;
+      }
+      if (idx && D.indexes[idx]) {
+        state.indexCode = idx;
+      }
+    }
+  } catch (_) {}
+
+  renderSummaryTable();
+  syncUI();
+  window.addEventListener('resize', () => Object.values(charts).forEach(c => c && c.resize()));
+}
+
+if (document.readyState === 'complete') {
+  init();
+} else {
+  window.addEventListener('load', init, { once: true });
+}
+</script>
+</body>
+</html>
