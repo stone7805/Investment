@@ -1,0 +1,1517 @@
+[
+  {
+    "code": "000009",
+    "name": "上证380",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "上证系列指数-规模",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000009.SH"
+    ],
+    "danjuan_code": "SH000009",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000010",
+    "name": "上证180",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "上证系列指数-规模",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000010.SH"
+    ],
+    "danjuan_code": "SH000010",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000016",
+    "name": "上证50",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "上证系列指数-规模",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000016.SH"
+    ],
+    "danjuan_code": "SH000016",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000300",
+    "name": "沪深300",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000300.SH"
+    ],
+    "danjuan_code": "SH000300",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000510",
+    "name": "中证A500",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000510.SH"
+    ],
+    "danjuan_code": "SH000510",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000688",
+    "name": "科创50",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "上证系列指数-规模",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000688.SH"
+    ],
+    "danjuan_code": "SH000688",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000698",
+    "name": "科创100",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "上证系列指数-规模",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000698.SH"
+    ],
+    "danjuan_code": "SH000698",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000852",
+    "name": "中证1000",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000852.SH"
+    ],
+    "danjuan_code": "SH000852",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000903",
+    "name": "中证A100",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000903.SH"
+    ],
+    "danjuan_code": "SH000903",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000905",
+    "name": "中证500",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000905.SH"
+    ],
+    "danjuan_code": "SH000905",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000906",
+    "name": "中证800",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000906.SH"
+    ],
+    "danjuan_code": "SH000906",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000985",
+    "name": "中证全指",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000985.CSI"
+    ],
+    "danjuan_code": "SH000985",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "899050",
+    "name": "北证50",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "北证系列指数-规模",
+    "official_series": "北证系列指数",
+    "api_codes": [
+      "899050.BJ"
+    ],
+    "danjuan_code": null,
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930050",
+    "name": "中证A50",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930050.CSI"
+    ],
+    "danjuan_code": "CSI930050",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "932000",
+    "name": "中证2000",
+    "group": "中证指数",
+    "category": "规模",
+    "official_label": "中证系列指数-规模",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "932000.CSI"
+    ],
+    "danjuan_code": "CSI932000",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000932",
+    "name": "800消费",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000932.SH"
+    ],
+    "danjuan_code": "SH000932",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000933",
+    "name": "800医卫",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000933.SH"
+    ],
+    "danjuan_code": "SH000933",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000986",
+    "name": "全指能源",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000986.SH"
+    ],
+    "danjuan_code": "SH000986",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000987",
+    "name": "全指材料",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000987.SH"
+    ],
+    "danjuan_code": "SH000987",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000989",
+    "name": "全指可选",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000989.SH"
+    ],
+    "danjuan_code": "SH000989",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000990",
+    "name": "全指消费",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000990.CSI"
+    ],
+    "danjuan_code": "SH000990",
+    "csi_supported": true,
+    "tracked": false
+  },
+  {
+    "code": "000991",
+    "name": "全指医药",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000991.SH"
+    ],
+    "danjuan_code": "SH000991",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000993",
+    "name": "全指信息",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000993.SH"
+    ],
+    "danjuan_code": "SH000993",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000995",
+    "name": "全指公用",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000995.CSI"
+    ],
+    "danjuan_code": "SH000995",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399975",
+    "name": "证券公司",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399975.SZ"
+    ],
+    "danjuan_code": "SZ399975",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399986",
+    "name": "中证银行",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399986.SZ"
+    ],
+    "danjuan_code": "SZ399986",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399995",
+    "name": "基建工程",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399995.SZ"
+    ],
+    "danjuan_code": "SZ399995",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399998",
+    "name": "中证煤炭",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399998.SZ"
+    ],
+    "danjuan_code": "SZ399998",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930697",
+    "name": "家用电器",
+    "group": "中证指数",
+    "category": "行业",
+    "official_label": "中证系列指数-行业",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930697.CSI"
+    ],
+    "danjuan_code": "CSI930697",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000813",
+    "name": "细分化工",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000813.CSI"
+    ],
+    "danjuan_code": "SH000813",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000815",
+    "name": "细分食品",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000815.CSI"
+    ],
+    "danjuan_code": "SH000815",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000827",
+    "name": "中证环保",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000827.SH"
+    ],
+    "danjuan_code": "SH000827",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000949",
+    "name": "中证农业",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000949.CSI"
+    ],
+    "danjuan_code": "SH000949",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000992",
+    "name": "金融地产",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000992.SH"
+    ],
+    "danjuan_code": "SH000992",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399808",
+    "name": "中证新能",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399808.SZ"
+    ],
+    "danjuan_code": "SZ399808",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399812",
+    "name": "养老产业",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399812.SZ"
+    ],
+    "danjuan_code": "SZ399812",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399967",
+    "name": "中证军工",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399967.SZ"
+    ],
+    "danjuan_code": "SZ399967",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399971",
+    "name": "中证传媒",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399971.SZ"
+    ],
+    "danjuan_code": "SZ399971",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399989",
+    "name": "中证医疗",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399989.SZ"
+    ],
+    "danjuan_code": "SZ399989",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399997",
+    "name": "中证白酒",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "399997.SZ"
+    ],
+    "danjuan_code": "SZ399997",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930598",
+    "name": "稀土产业",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930598.CSI"
+    ],
+    "danjuan_code": "CSI930598",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930606",
+    "name": "中证钢铁",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930606.CSI"
+    ],
+    "danjuan_code": "CSI930606",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930713",
+    "name": "CS人工智",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930713.CSI"
+    ],
+    "danjuan_code": "CSI930713",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930726",
+    "name": "CS生医",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930726.CSI"
+    ],
+    "danjuan_code": "CSI930726",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930851",
+    "name": "云计算",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930851.CSI"
+    ],
+    "danjuan_code": "CSI930851",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930901",
+    "name": "动漫游戏",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930901.CSI"
+    ],
+    "danjuan_code": "CSI930901",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930997",
+    "name": "新能源车",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930997.CSI"
+    ],
+    "danjuan_code": "CSI930997",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "931066",
+    "name": "军工龙头",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "931066.CSI"
+    ],
+    "danjuan_code": "CSI931066",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "931140",
+    "name": "医药50",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "931140.CSI"
+    ],
+    "danjuan_code": "CSI931140",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "931152",
+    "name": "CS创新药",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "931152.CSI"
+    ],
+    "danjuan_code": "CSI931152",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "931160",
+    "name": "通信设备",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "931160.CSI"
+    ],
+    "danjuan_code": "CSI931160",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "931494",
+    "name": "消费电子",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "931494.CSI"
+    ],
+    "danjuan_code": "CSI931494",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "931637",
+    "name": "港股通互联网",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "931637.CSI"
+    ],
+    "danjuan_code": "CSI931637",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "H30184",
+    "name": "半导体",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "H30184.CSI"
+    ],
+    "danjuan_code": "CSIH30184",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "H30202",
+    "name": "软件指数",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "H30202.CSI"
+    ],
+    "danjuan_code": "CSIH30202",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "H30533",
+    "name": "中国互联网50",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "H30533.CSI"
+    ],
+    "danjuan_code": "CSIH30533",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "H30590",
+    "name": "机器人",
+    "group": "中证指数",
+    "category": "主题",
+    "official_label": "中证系列指数-主题",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "H30590.CSI"
+    ],
+    "danjuan_code": "CSIH30590",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000015",
+    "name": "红利指数",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "上证系列指数-策略",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000015.SH"
+    ],
+    "danjuan_code": "SH000015",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000821",
+    "name": "300红利",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000821.CSI"
+    ],
+    "danjuan_code": "SH000821",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000824",
+    "name": "国企红利",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000824.CSI"
+    ],
+    "danjuan_code": "SH000824",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000825",
+    "name": "央企红利",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000825.CSI"
+    ],
+    "danjuan_code": "SH000825",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000922",
+    "name": "中证红利",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000922.CSI"
+    ],
+    "danjuan_code": "SH000922",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000925",
+    "name": "基本面50",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000925.CSI"
+    ],
+    "danjuan_code": "SH000925",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000982",
+    "name": "500等权",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000982.SH"
+    ],
+    "danjuan_code": "SH000982",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000984",
+    "name": "300等权",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000984.CSI"
+    ],
+    "danjuan_code": "SH000984",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399701",
+    "name": "深证F60",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "深证系列指数-策略",
+    "official_series": "深证系列指数",
+    "api_codes": [
+      "399701.SZ"
+    ],
+    "danjuan_code": "SZ399701",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399702",
+    "name": "深证F120",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "深证系列指数-策略",
+    "official_series": "深证系列指数",
+    "api_codes": [
+      "399702.SZ"
+    ],
+    "danjuan_code": "SZ399702",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930939",
+    "name": "500质量成长",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930939.CSI"
+    ],
+    "danjuan_code": "CSI930939",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "930955",
+    "name": "红利低波100",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "930955.CSI"
+    ],
+    "danjuan_code": "CSI930955",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "H30269",
+    "name": "红利低波",
+    "group": "中证指数",
+    "category": "策略",
+    "official_label": "中证系列指数-策略",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "H30269.CSI"
+    ],
+    "danjuan_code": "CSIH30269",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000029",
+    "name": "180价值",
+    "group": "中证指数",
+    "category": "风格",
+    "official_label": "上证系列指数-风格",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000029.SH"
+    ],
+    "danjuan_code": "SH000029",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000918",
+    "name": "300成长",
+    "group": "中证指数",
+    "category": "风格",
+    "official_label": "中证系列指数-风格",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000918.CSI"
+    ],
+    "danjuan_code": "SH000918",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000919",
+    "name": "300价值",
+    "group": "中证指数",
+    "category": "风格",
+    "official_label": "中证系列指数-风格",
+    "official_series": "中证系列指数",
+    "api_codes": [
+      "000919.CSI"
+    ],
+    "danjuan_code": "SH000919",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "000001",
+    "name": "上证指数",
+    "group": "中证指数",
+    "category": "综合",
+    "official_label": "上证系列指数-综合",
+    "official_series": "上证系列指数",
+    "api_codes": [
+      "000001.SH"
+    ],
+    "danjuan_code": "SH000001",
+    "csi_supported": true,
+    "tracked": true
+  },
+  {
+    "code": "399001",
+    "name": "深证成指",
+    "group": "深证系列",
+    "category": "规模",
+    "official_label": "深证指数-规模指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399001.SZ"
+    ],
+    "danjuan_code": "SZ399001",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399005",
+    "name": "中小100",
+    "group": "深证系列",
+    "category": "规模",
+    "official_label": "深证指数-规模指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399005.SZ"
+    ],
+    "danjuan_code": "SZ399005",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399006",
+    "name": "创业板指",
+    "group": "深证系列",
+    "category": "规模",
+    "official_label": "深证指数-规模指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399006.SZ"
+    ],
+    "danjuan_code": "SZ399006",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399007",
+    "name": "深证300",
+    "group": "深证系列",
+    "category": "规模",
+    "official_label": "深证指数-规模指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399007.SZ"
+    ],
+    "danjuan_code": "SZ399007",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399330",
+    "name": "深证100",
+    "group": "深证系列",
+    "category": "规模",
+    "official_label": "深证指数-规模指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399330.SZ"
+    ],
+    "danjuan_code": "SZ399330",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399673",
+    "name": "创业板50",
+    "group": "深证系列",
+    "category": "规模",
+    "official_label": "深证指数-规模指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399673.SZ"
+    ],
+    "danjuan_code": "SZ399673",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399285",
+    "name": "物联网50",
+    "group": "深证系列",
+    "category": "主题",
+    "official_label": "深证指数-主题指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399285.SZ"
+    ],
+    "danjuan_code": "SZ399285",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399610",
+    "name": "TMT50",
+    "group": "深证系列",
+    "category": "主题",
+    "official_label": "深证指数-主题指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399610.SZ"
+    ],
+    "danjuan_code": "SZ399610",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399324",
+    "name": "深证红利",
+    "group": "深证系列",
+    "category": "策略",
+    "official_label": "深证指数-策略指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399324.SZ"
+    ],
+    "danjuan_code": "SZ399324",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399346",
+    "name": "深证成长",
+    "group": "深证系列",
+    "category": "风格",
+    "official_label": "深证指数-风格指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399346.SZ"
+    ],
+    "danjuan_code": "SZ399346",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399348",
+    "name": "深证价值",
+    "group": "深证系列",
+    "category": "风格",
+    "official_label": "深证指数-风格指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399348.SZ"
+    ],
+    "danjuan_code": "SZ399348",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399667",
+    "name": "创业成长",
+    "group": "深证系列",
+    "category": "风格",
+    "official_label": "深证指数-风格指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399667.SZ"
+    ],
+    "danjuan_code": "SZ399667",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399668",
+    "name": "创业板V",
+    "group": "深证系列",
+    "category": "风格",
+    "official_label": "深证指数-风格指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399668.SZ"
+    ],
+    "danjuan_code": "SZ399668",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399102",
+    "name": "创业板综",
+    "group": "深证系列",
+    "category": "综合",
+    "official_label": "深证指数-综合指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399102.SZ"
+    ],
+    "danjuan_code": "SZ399102",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399295",
+    "name": "创价值",
+    "group": "深证系列",
+    "category": "定制",
+    "official_label": "深证指数-定制指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399295.SZ"
+    ],
+    "danjuan_code": "SZ399295",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399296",
+    "name": "创成长",
+    "group": "深证系列",
+    "category": "定制",
+    "official_label": "深证指数-定制指数",
+    "official_series": "深证系列",
+    "api_codes": [
+      "399296.SZ"
+    ],
+    "danjuan_code": "SZ399296",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399303",
+    "name": "国证2000",
+    "group": "国证跨市场",
+    "category": "规模",
+    "official_label": "国证指数-规模指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399303.SZ"
+    ],
+    "danjuan_code": "SZ399303",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "980001",
+    "name": "湾创100",
+    "group": "国证跨市场",
+    "category": "规模",
+    "official_label": "国证指数-规模指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "980001.SZ"
+    ],
+    "danjuan_code": null,
+    "csi_supported": false,
+    "tracked": false
+  },
+  {
+    "code": "399396",
+    "name": "国证食品",
+    "group": "国证跨市场",
+    "category": "行业",
+    "official_label": "国证指数-行业指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399396.SZ",
+      "399396.CNI"
+    ],
+    "danjuan_code": "SZ399396",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399440",
+    "name": "国证钢铁",
+    "group": "国证跨市场",
+    "category": "行业",
+    "official_label": "国证指数-行业指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399440.SZ"
+    ],
+    "danjuan_code": "SZ399440",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399417",
+    "name": "新能源车",
+    "group": "国证跨市场",
+    "category": "主题",
+    "official_label": "国证指数-主题指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399417.SZ",
+      "399417.CNI"
+    ],
+    "danjuan_code": "SZ399417",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399438",
+    "name": "绿色电力",
+    "group": "国证跨市场",
+    "category": "主题",
+    "official_label": "国证指数-主题指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399438.SZ"
+    ],
+    "danjuan_code": "SZ399438",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399441",
+    "name": "生物医药",
+    "group": "国证跨市场",
+    "category": "主题",
+    "official_label": "国证指数-主题指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399441.SZ"
+    ],
+    "danjuan_code": "SZ399441",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "980015",
+    "name": "疫苗生科",
+    "group": "国证跨市场",
+    "category": "主题",
+    "official_label": "国证指数-主题指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "980015.CNI"
+    ],
+    "danjuan_code": null,
+    "csi_supported": false,
+    "tracked": false
+  },
+  {
+    "code": "980092",
+    "name": "自由现金流",
+    "group": "国证跨市场",
+    "category": "策略",
+    "official_label": "国证指数-策略指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "980092.CNI"
+    ],
+    "danjuan_code": null,
+    "csi_supported": false,
+    "tracked": false
+  },
+  {
+    "code": "399370",
+    "name": "国证成长",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399370.SZ"
+    ],
+    "danjuan_code": "SZ399370",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399371",
+    "name": "国证价值",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399371.SZ"
+    ],
+    "danjuan_code": "SZ399371",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399372",
+    "name": "大盘成长",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399372.SZ"
+    ],
+    "danjuan_code": "SZ399372",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399373",
+    "name": "大盘价值",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399373.SZ"
+    ],
+    "danjuan_code": "SZ399373",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399374",
+    "name": "中盘成长",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399374.SZ"
+    ],
+    "danjuan_code": "SZ399374",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399375",
+    "name": "中盘价值",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399375.SZ"
+    ],
+    "danjuan_code": "SZ399375",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399376",
+    "name": "小盘成长",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399376.SZ"
+    ],
+    "danjuan_code": "SZ399376",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399377",
+    "name": "小盘价值",
+    "group": "国证跨市场",
+    "category": "风格",
+    "official_label": "国证指数-风格指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399377.SZ"
+    ],
+    "danjuan_code": "SZ399377",
+    "csi_supported": false,
+    "tracked": true
+  },
+  {
+    "code": "399317",
+    "name": "国证A指",
+    "group": "国证跨市场",
+    "category": "综合",
+    "official_label": "国证指数-综合指数",
+    "official_series": "国证跨市场",
+    "api_codes": [
+      "399317.SZ",
+      "399317.CNI"
+    ],
+    "danjuan_code": "SZ399317",
+    "csi_supported": false,
+    "tracked": true
+  }
+]

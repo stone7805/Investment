@@ -13,7 +13,20 @@
 | 风险指标 | `docs/risk.html` | 交易所ETF份额×单位净值；2022–2026-12-25同花顺 `float_mv`，此后自动快照中证成分股流通市值并支持校准 | 五年占比双轴图、固定样本P10/P50/P90参考线与最新历史位置 |
 | 恐慌贪心指标 | `docs/sentiment.html` | 同花顺连涨/连跌3天及以上排行快照 + 新浪A股总数 + 腾讯上证指数 | 恐慌/贪心双轴走势图、P10/P50/P90历史参考线与极值标记 |
 | 大盘拥挤度 | `docs/congestion.html` | 乐咕乐股三条独立口径（`ashares`/`szshares`/`cyshares`）+ 腾讯/新浪/东财八只宽基指数 | 全A股（上证）、深市（深成指）、创业板拥挤度总览、八指数双轴切换与三市场对比 |
-| 门户 | `docs/index.html` | 指向七个可用独立页面 | 七个可用模块入口及一个明确标为“待开发”的位置 |
+| 指数PE低位筛选 | `docs/pe_screener.html` | 中证官网与国证官网官方分类目录 + 韭圈儿日频 PE(TTM) / 蛋卷周频 / 中证与乐咕多源回退 | 按中证官方分类、深证系列、国证跨市场筛选近 5 年 PE 低于 20% 百分位指数，附交互排名与 5 年曲线 |
+| 门户 | `docs/index.html` | 指向八个可用独立页面 | 八个可用模块入口及一个明确标为“待开发”的位置 |
+
+### 指数 PE 低位筛选（中证指数分类 / 深证系列 / 国证跨市场）
+
+- **三大官方分类体系**：
+  - **中证指数分类**：在线同步中证指数官网（`csindex.com.cn`）`indexClassify`（`规模`、`行业`、`主题`、`策略`、`风格`、`综合`）；
+  - **深证系列**：在线同步国证指数官网（`cnindex.com.cn`）`indextype` 100–108（规模、行业、风格、主题、策略、综合、定制）；
+  - **国证跨市场**：在线同步国证指数官网 `indextype` 200–210（规模、行业、风格、主题、策略、综合、定制）。
+- **统计与筛选口径**：以截止日向前 5 个日历年（含首尾）内的有效正值滚动市盈率（PE-TTM）为样本，排除空值与非正值（亏损期不填零/不前填），按 `count(PE <= 最新有效 PE) / 有效样本数 × 100%` 计算历史分位；默认筛选严格低于 **20%** 且最新有效日滞后 ≤ 14 天的指数，并提供 `P20 / P50 / P80` 线性插值参考线。
+- **内置主流池 + 官网全量扩展**：默认覆盖 108 只经实测可稳定获取 5 年 PE 的三大体系主流/ETF 跟踪指数（`pe_screener/universe.json`），支持本地断点缓存与通道熔断；可通过 CLI 自由按体系、分类、阈值筛选，或扩展扫描官网全部基金跟踪/全量目录并导出 CSV / Excel / Markdown：
+  - 快速运行并导出报表：`python -m pe_screener --excel data/pe_screener.xlsx --markdown data/pe_screener.md`
+  - 仅筛选指定体系或分类：`python -m pe_screener --group 深证系列,国证跨市场 --threshold 20`
+  - 动态拉取中证/国证官网全量基金跟踪目录断点续跑：`python -m pe_screener --universe official-tracked --interval 1.0`
 
 源程序 `buffett/buffett_indicator_china_original.py` 与 `congestion/congestion_chart_original.py` 为用户上传稿，保留作口径参照；门户更新分别采用 `buffett/fetch.py` / `buffett/build.py` 与 `congestion/fetch.py` / `congestion/build.py`，CI 不依赖 `matplotlib`。
 
@@ -82,11 +95,13 @@ python valuation/fetch.py --config valuation/indexes.json --output data/valuatio
 python buffett/fetch.py --years 10 --output data/buffett.json --csv data/buffett_indicator_data.csv
 python relative_valuation/fetch.py --config relative_valuation/indexes.json --output data/relative_valuation.json --min-interval 12  # 含国债收益率串行分页抓取；仅本地验证可传 --yield-seed data/cn_10y.csv
 python congestion/fetch.py --snapshot congestion/snapshot.csv --index-snapshot congestion/index_snapshot.csv
+python -m pe_screener --output pe_screener/snapshot.json --csv-under pe_screener/screened_under_20.csv --csv-all pe_screener/all_indices_pe.csv
 python build_site.py --input data/融资融券近五年合并分析.xlsx --output docs/margin.html
 python valuation/build.py --input data/valuation.json --output docs/valuation.html
 python buffett/build.py --input data/buffett.json --output docs/buffett.html
 python relative_valuation/build.py --input data/relative_valuation.json --output docs/relative_valuation.html
 python congestion/build.py --snapshot congestion/snapshot.csv --index-snapshot congestion/index_snapshot.csv --output docs/congestion.html
+python pe_screener/build.py --input pe_screener/snapshot.json --output docs/pe_screener.html
 # 可选本地静态 PNG 出图（需安装 matplotlib）：
 # python congestion/make_chart.py --market cyshares --index 创业板指 --years 5 --offline
 # 每周更新风险页：先检查，再生成本机文件；没有同花顺新文件时跳过这两行
@@ -111,4 +126,5 @@ python -m unittest discover -s tests -v
 - `risk_indicator/ratio_snapshot.csv`, `market_cap_history.csv`, `auto_float_cap.csv`, `fetch_etf.py`, `auto_update.py`, `weekly_update.py`, `build.py`, `template.html`, `docs/risk.html`：已保存比例、同花顺三列市值历史与自动盘后流通市值快照、ETF同日采集、每日两阶段自动更新、可选同花顺CSV校准和0.1%修订门禁、分位计算与静态风险页。
 - `sentiment/snapshot.csv`, `fetch.py`, `build.py`, `template.html`, `make_charts.py`, `docs/sentiment.html`：恐慌贪心指标快照、自动抓取与交互页。
 - `congestion/congestion_chart_original.py`, `snapshot.csv`, `index_snapshot.csv`, `fetch.py`, `build.py`, `template.html`, `make_chart.py`, `docs/congestion.html`：大盘拥挤度（全A/深市/创业板）原稿备份、持久化快照、自愈回填抓取、缺口感知统计校验、交互页与可选本地出图脚本。
+- `pe_screener/universe.json`, `catalog.py`, `core.py`, `fetch.py`, `build.py`, `template.html`, `snapshot.json`, `screened_under_20.csv`, `all_indices_pe.csv`, `docs/pe_screener.html`：中证官方分类、深证系列与国证跨市场近 5 年 PE 低于 20% 百分位筛选程序、多源断点缓存、CSV/Excel/Markdown 导出与交互式静态筛选页。
 - `.github/workflows/update.yml`, `requirements.txt`, `tests/`：自动更新、依赖和离线测试。

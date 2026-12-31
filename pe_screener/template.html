@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="按中证指数官方分类、深证系列与国证跨市场筛选近5年滚动市盈率（PE-TTM）低于20%百分位的指数">
+<title>指数PE低位筛选｜近5年20%分位 · 数据观察</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js" defer></script>
+<style>
+:root{
+  --ink:#101014;--muted:#52525b;--paper:#fff;--soft:#f6f6f3;--line:#dedee2;
+  --lime:#d9f56f;--lilac:#e6ddff;--cream:#fff4de;--mint:#d9f4e6;--coral:#ffc8b8;
+  --navy:#242353;--green:#1e6f4c;--green-bg:#e4f5ec;--amber:#9a4a06;--amber-bg:#fef0d6;
+  --rose:#a9283c;--rose-bg:#fde2e5;--blue:#175e9f;--blue-bg:#e6f1fb;--purple:#5c3d99;--purple-bg:#efeaff;
+  --radius:24px;--pill:50px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:350 16.5px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+a{color:inherit}
+button,input,select{font:inherit}
+button{cursor:pointer}
+nav{position:sticky;top:0;z-index:12;background:var(--paper);border-bottom:1px solid var(--line)}
+.wrap{max-width:1280px;margin:auto;padding:0 28px}
+.navin{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
+.brand{font-weight:700;text-decoration:none;font-size:20px;letter-spacing:-.4px}
+.navlinks{display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 18px;border:0;background:var(--ink);color:#fff;border-radius:var(--pill);text-decoration:none;font-size:14px;font-weight:480;transition:opacity .15s}
+.pill:hover{opacity:.88}
+.pill.light{background:var(--soft);color:var(--ink)}
+header.hero{padding:64px 0 42px}
+.eyebrow{font:400 12px/1.3 ui-monospace,"SF Mono",monospace;letter-spacing:.65px;text-transform:uppercase;color:var(--muted)}
+h1{font-size:clamp(40px,6.4vw,76px);font-weight:350;line-height:1.05;letter-spacing:-1.5px;margin:16px 0 20px}
+h2{font-size:clamp(26px,3.4vw,42px);font-weight:380;line-height:1.15;letter-spacing:-.7px;margin:8px 0 18px}
+.lead{max-width:880px;font-size:clamp(18px,2.1vw,22px);font-weight:350;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.meta span{border:1px solid var(--line);border-radius:var(--pill);padding:7px 14px;font-size:13px;background:var(--paper)}
+.panel{border-radius:var(--radius);padding:36px;margin-bottom:44px}
+.lime{background:var(--lime)}
+.lilac{background:var(--lilac)}
+.cream{background:var(--cream)}
+.mint{background:var(--mint)}
+.section{margin-bottom:56px}
+.section-desc{max-width:920px;font-size:15px;color:#27272a;margin:0 0 20px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:24px}
+.kpi{background:var(--paper);border:1px solid rgba(16,16,20,.08);border-radius:16px;padding:18px;min-width:0}
+.kpi.soft{background:var(--soft);border-color:var(--line)}
+.kpi small{display:block;font-size:13px;color:var(--muted)}
+.kpi strong{display:block;font-size:clamp(22px,2.4vw,32px);font-weight:600;margin:6px 0 4px;overflow-wrap:anywhere}
+.kpi em{display:block;font-size:12px;font-style:normal;color:#3f3f46;line-height:1.45}
+.group-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.gcard{background:var(--paper);border-radius:18px;padding:22px;border:2px solid transparent;text-align:left;display:flex;flex-direction:column;gap:10px;transition:transform .15s,border-color .15s,box-shadow .15s;width:100%}
+.gcard:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(16,16,20,.08)}
+.gcard.active{border-color:var(--ink);box-shadow:0 6px 20px rgba(16,16,20,.10)}
+.gcard-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.gcard-title{font-size:19px;font-weight:620}
+.gcard-main{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.gcard-main strong{font-size:clamp(28px,3.2vw,38px);font-weight:620;line-height:1.1;color:var(--green)}
+.gcard-main span{font-size:14px;color:var(--muted)}
+.gcard-cats{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line);padding-top:10px}
+.cat-tag{font-size:12px;padding:3px 9px;border-radius:var(--pill);background:var(--soft);color:#27272a}
+.cat-tag.hit{background:var(--green-bg);color:var(--green);font-weight:560}
+.controls{background:var(--soft);border:1px solid var(--line);border-radius:var(--radius);padding:22px 24px;margin-bottom:22px;display:flex;flex-direction:column;gap:14px}
+.ctrl-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ctrl-label{font-size:13px;font-weight:620;color:#27272a;min-width:74px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid rgba(16,16,20,.26);border-radius:var(--pill);background:var(--paper);color:var(--ink);padding:6px 14px;min-height:36px;font-size:13.5px;transition:background .12s,color .12s}
+.chip.active,.chip[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.search-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding-top:6px;border-top:1px solid var(--line)}
+.search-input{flex:1;min-width:210px;min-height:40px;padding:8px 16px;border:1px solid rgba(16,16,20,.26);border-radius:var(--pill);background:var(--paper);font-size:14px}
+.sort-select{min-height:40px;padding:8px 14px;border:1px solid rgba(16,16,20,.26);border-radius:var(--pill);background:var(--paper);font-size:14px}
+.status-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--muted);margin-bottom:14px}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--paper)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:980px}
+th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:var(--soft);font-weight:620;position:sticky;top:0}
+th.num,td.num{text-align:right}
+tbody tr:last-child td{border-bottom:0}
+tbody tr{transition:background .1s}
+tbody tr:hover{background:var(--cream)}
+tbody tr.selected-row{background:#eef8f2}
+.idx-btn{border:0;background:transparent;padding:2px 0;text-align:left;color:var(--ink);display:inline-flex;flex-direction:column;gap:2px}
+.idx-btn strong{font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.idx-btn span{font-size:11.5px;color:var(--muted);font-family:ui-monospace,"SF Mono",monospace}
+.badge{display:inline-flex;align-items:center;border-radius:var(--pill);padding:3px 9px;font-size:12px;font-weight:560}
+.badge.csi{background:var(--blue-bg);color:var(--blue)}
+.badge.sz{background:var(--purple-bg);color:var(--purple)}
+.badge.gz{background:var(--amber-bg);color:var(--amber)}
+.badge.low{background:var(--green-bg);color:var(--green)}
+.badge.mid{background:var(--soft);color:#3f3f46}
+.badge.high{background:var(--rose-bg);color:var(--rose)}
+.badge.stale{background:#f3f4f6;color:#6b7280}
+.pct-cell{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.pct-bar{position:relative;width:72px;height:8px;border-radius:4px;background:#ececef;overflow:hidden;flex-shrink:0}
+.pct-fill{height:100%;border-radius:4px}
+.pct-fill.low{background:var(--green)}
+.pct-fill.mid{background:#71717a}
+.pct-fill.high{background:var(--rose)}
+.pct-mark{position:absolute;left:20%;top:0;bottom:0;width:1.5px;background:var(--ink);opacity:.55}
+.charts-grid{display:grid;grid-template-columns:1fr 1.15fr;gap:20px;align-items:stretch}
+.chartbox{border:1px solid var(--line);border-radius:var(--radius);padding:18px;background:var(--paper);display:flex;flex-direction:column;min-width:0}
+.chart-title{font-size:17px;font-weight:600;margin:0 0 6px}
+.chart-sub{font-size:13px;color:var(--muted);margin:0 0 12px}
+.chart{height:440px;width:100%}
+.detail-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.dkpi{background:var(--soft);border-radius:12px;padding:11px 13px}
+.dkpi small{display:block;font-size:11.5px;color:var(--muted)}
+.dkpi strong{display:block;font-size:19px;font-weight:620;margin-top:3px}
+.empty-box{padding:36px 20px;text-align:center;color:var(--muted);font-size:15px}
+.note{max-width:1000px;font-size:14.5px;line-height:1.7;padding-left:20px;margin:0}
+.note li{margin:8px 0}
+code{font-family:ui-monospace,"SF Mono",monospace;font-size:.9em;background:rgba(16,16,20,.06);padding:1px 5px;border-radius:5px}
+footer{border-top:1px solid var(--line);padding:28px 0 56px;font-size:13px;color:var(--muted)}
+@media(max-width:1024px){
+  .charts-grid{grid-template-columns:1fr}
+  .group-cards{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:640px){
+  .wrap{padding:0 16px}
+  .navlinks .pill.light{display:none}
+  header.hero{padding:42px 0 28px}
+  .panel{padding:22px 16px;border-radius:0;margin-left:-16px;margin-right:-16px}
+  .controls{padding:16px}
+  .kpis,.detail-kpis{grid-template-columns:1fr 1fr}
+  .chart{height:360px}
+}
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap navin">
+    <a class="brand" href="index.html">◉ 数据观察</a>
+    <div class="navlinks">
+      <a class="pill light" href="valuation.html">板块估值 ↗</a>
+      <a class="pill light" href="relative_valuation.html">相对估值 ↗</a>
+      <a class="pill light" href="#method">数据口径</a>
+      <a class="pill" href="index.html">返回门户首页 ↗</a>
+    </div>
+  </div>
+</nav>
+
+<main class="wrap">
+  <header class="hero">
+    <div class="eyebrow">INDEX PE SCREENER / 5-YEAR PERCENTILE</div>
+    <h1>近五年低位，<br>按分类一目了然。</h1>
+    <p class="lead">围绕<strong>中证指数官方分类</strong>（规模／行业／主题／策略／风格／综合）、<strong>深证系列</strong>（国证 1xx）与<strong>国证跨市场</strong>（国证 2xx），自动筛选近五年滚动市盈率（PE-TTM）低于 <strong>20% 百分位</strong>的指数。</p>
+    <div class="meta">
+      <span id="meta-window">统计窗口读取中</span>
+      <span id="meta-latest">最新有效日读取中</span>
+      <span id="meta-catalog">官方分类目录同步中</span>
+      <span>静态预计算 · 非实时行情</span>
+    </div>
+  </header>
+
+  <section class="panel lime" id="overview">
+    <div class="eyebrow">SCREENING OVERVIEW / 01</div>
+    <h2>三大体系低位分布总览</h2>
+    <div class="kpis" id="hero-kpis"></div>
+    <div class="group-cards" id="group-cards"></div>
+  </section>
+
+  <section class="section" id="screener">
+    <div class="eyebrow">INTERACTIVE SCREENER / 02</div>
+    <h2>多维筛选结果表</h2>
+    <p class="section-desc">默认仅展示近 5 年 PE 百分位严格低于 20% 的指数（剔除最新有效日滞后超过 14 天的样本）；可自由切换指数体系、官方分类或分位上限，点击任意指数行立即查看近 5 年 PE 走势曲线。</p>
+
+    <div class="controls">
+      <div class="ctrl-row">
+        <span class="ctrl-label">指数体系</span>
+        <div class="chips" id="group-chips" role="group" aria-label="按指数体系筛选"></div>
+      </div>
+      <div class="ctrl-row">
+        <span class="ctrl-label">官方分类</span>
+        <div class="chips" id="cat-chips" role="group" aria-label="按官方分类筛选"></div>
+      </div>
+      <div class="ctrl-row">
+        <span class="ctrl-label">分位阈值</span>
+        <div class="chips" id="thresh-chips" role="group" aria-label="按5年PE分位阈值筛选"></div>
+      </div>
+      <div class="search-tools">
+        <input id="search-input" class="search-input" type="search" placeholder="按指数代码或简称搜索，例如 399673、科创50、医药…" aria-label="搜索指数代码或简称">
+        <select id="sort-select" class="sort-select" aria-label="排序方式">
+          <option value="pct_asc">按 5 年分位从低到高</option>
+          <option value="pe_asc">按最新 PE 从低到高</option>
+          <option value="gap_p50_asc">按较 5 年中位数折价排序</option>
+          <option value="group_cat">按体系与官方分类分组</option>
+        </select>
+        <button id="export-csv-btn" class="pill" type="button">导出当前筛选 CSV ↓</button>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span id="filter-status">读取中…</span>
+      <span id="selected-hint">点击表格中任意指数可联动查看下方近 5 年 PE 曲线</span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>指数简称 / 代码</th>
+            <th>指数体系</th>
+            <th>官方分类</th>
+            <th class="num">5 年 PE 分位</th>
+            <th class="num">最新 PE(TTM)</th>
+            <th class="num">5 年 P20</th>
+            <th class="num">5 年中位数</th>
+            <th class="num">5 年 P80</th>
+            <th class="num">较中位数</th>
+            <th class="num">有效样本 / 跨度</th>
+            <th>最新有效日</th>
+            <th>来源</th>
+          </tr>
+        </thead>
+        <tbody id="table-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section" id="visuals">
+    <div class="eyebrow">VISUAL ANALYSIS / 03</div>
+    <h2>低位排名与单指数五年 PE 曲线</h2>
+    <p class="section-desc">左侧展示当前筛选条件下的 5 年 PE 百分位排名（最多展示前 25 只，带 20% 警戒虚线），点击任意柱条或上方表格行即可在右侧查看该指数近五年 PE-TTM 曲线与 P20／P50／P80 参考线。</p>
+    <div class="charts-grid">
+      <div class="chartbox">
+        <h3 class="chart-title" id="rank-title">5 年 PE 分位排行</h3>
+        <p class="chart-sub" id="rank-sub">点击条形切换右侧单指数曲线</p>
+        <div class="chart" id="chart-rank" role="img" aria-label="指数5年市盈率百分位横向条形图"></div>
+      </div>
+      <div class="chartbox">
+        <h3 class="chart-title" id="detail-title">单指数近五年 PE(TTM) 走势</h3>
+        <p class="chart-sub" id="detail-sub">请选择左侧或表格中的指数</p>
+        <div class="detail-kpis" id="detail-kpis"></div>
+        <div class="chart" id="chart-detail" role="img" aria-label="单指数近五年市盈率历史曲线与P20/P50/P80分位线"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel cream" id="method">
+    <div class="eyebrow">METHODOLOGY & LIMITATIONS / 04</div>
+    <h2>分类体系、统计口径与限制</h2>
+    <ul class="note">
+      <li><strong>三大分类体系</strong>：<strong>中证指数</strong>直接同步中证指数官网（<code>csindex.com.cn</code>）官方 <code>indexClassify</code>（规模、行业、主题、策略、风格、综合）；<strong>深证系列</strong>对应国证指数官网（<code>cnindex.com.cn</code>）<code>indextype</code> 100–108；<strong>国证跨市场</strong>对应国证指数官网 <code>indextype</code> 200–210。</li>
+      <li><strong>五年百分位公式</strong>：以统计截止日向前推五个日历年（含首尾）内的全部有效正值 PE(TTM) 为样本，按 <code>count(PE ≤ 最新有效 PE) ÷ 有效样本数 × 100%</code> 计算历史分位；筛选条件为严格小于 20%（<code>&lt; 20%</code>），且最新有效 PE 交易日距截止日不超过 14 天。</li>
+      <li><strong>分位参考线与数据清洗</strong>：<code>P20</code>／<code>P50（中位数）</code>／<code>P80</code> 采用 <code>(N - 1) × q</code> 线性插值计算；缺失值、零值及负市盈率（亏损期）显式剔除并计入审计，绝不补零或前向填充。部分成立不足五年的指数（如中证A50、科创100、中证2000）已在表中标明实际数据跨度年数。</li>
+      <li><strong>多源获取与抽样说明</strong>：国证官网公开接口仅提供最新日 PE，不提供历史 PE 序列；因此本模块以<strong>韭圈儿</strong>日频 <code>index-data</code> 为主源，<strong>蛋卷基金</strong> 5 年周频（明确标注“周”）、<strong>中证官网</strong>日频滚动 PE 及<strong>乐咕乐股</strong>为多级回退。为兼顾网页加载速度，右侧走势图对日频数据按 ISO 周末抽样并保留首尾精确点，但<strong>全部百分位与 KPI 均严格基于完整原始日频样本计算</strong>。</li>
+      <li><strong>命令行全量扩展</strong>：本地运行 <code>python -m pe_screener --universe official-tracked --excel report.xlsx</code> 可直接动态拉取中证官网全部基金跟踪指数与国证官网核心目录进行断点续跑全量筛查。</li>
+      <li><strong>研究声明</strong>：历史市盈率低分位仅反映相对过去五年的静态统计位置，不构成投资建议；强周期行业在盈利高点往往呈现低 PE、亏损期呈现高 PE 或负值，请结合盈利周期、行业格局与指数编制方案综合研判。</li>
+    </ul>
+  </section>
+
+  <footer>数据观察 · 指数 PE 低位筛选｜请以每只指数自身的“最新有效日”与“数据跨度”为准，不以页面构建日视作交易日。</footer>
+</main>
+
+<script>
+const D = /*__PE_SCREENER__*/{};
+const GROUPS = ['中证指数', '深证系列', '国证跨市场'];
+const CATEGORIES = ['规模', '行业', '主题', '策略', '风格', '综合', '定制'];
+const THRESHOLDS = [
+  { id: '20', label: '低于 20%（默认）', max: 20 },
+  { id: '10', label: '低于 10%（极低位）', max: 10 },
+  { id: '30', label: '低于 30%', max: 30 },
+  { id: 'all', label: '全部指数', max: 101 }
+];
+const GROUP_COLORS = {
+  '中证指数': '#175e9f',
+  '深证系列': '#5c3d99',
+  '国证跨市场': '#b45309'
+};
+const GROUP_BADGE = {
+  '中证指数': 'csi',
+  '深证系列': 'sz',
+  '国证跨市场': 'gz'
+};
+
+const state = {
+  group: '全部',
+  category: '全部',
+  threshold: '20',
+  query: '',
+  sort: 'pct_asc',
+  selectedKey: ''
+};
+const charts = {};
+
+const fmt = (n, d = 2) => (n == null || Number.isNaN(Number(n)))
+  ? '—'
+  : Number(n).toLocaleString('zh-CN', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+const itemKey = it => `${it.group}|${it.code}`;
+
+function getFilteredItems() {
+  const thObj = THRESHOLDS.find(t => t.id === state.threshold) || THRESHOLDS[0];
+  const q = state.query.trim().toLowerCase();
+  const list = (D.items || []).filter(it => {
+    if (state.group !== '全部' && it.group !== state.group) return false;
+    if (state.category !== '全部' && it.category !== state.category) return false;
+    if (thObj.id !== 'all') {
+      if (it.stats.is_stale) return false;
+      if (!(it.stats.percentile < thObj.max)) return false;
+    }
+    if (q) {
+      const hay = `${it.code} ${it.name} ${it.official_label || ''} ${it.category}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const gOrd = { '中证指数': 0, '深证系列': 1, '国证跨市场': 2 };
+  const cOrd = { '规模': 0, '行业': 1, '主题': 2, '策略': 3, '风格': 4, '综合': 5, '定制': 6 };
+  list.sort((a, b) => {
+    if (state.sort === 'pe_asc') return a.stats.latest_pe - b.stats.latest_pe;
+    if (state.sort === 'gap_p50_asc') return a.stats.gap_to_p50_pct - b.stats.gap_to_p50_pct;
+    if (state.sort === 'group_cat') {
+      return (gOrd[a.group] - gOrd[b.group])
+        || ((cOrd[a.category] ?? 9) - (cOrd[b.category] ?? 9))
+        || (a.stats.percentile - b.stats.percentile);
+    }
+    return (a.stats.percentile - b.stats.percentile) || (a.stats.latest_pe - b.stats.latest_pe);
+  });
+  return list;
+}
+
+function makeKpi(label, value, foot, cls = '') {
+  const el = document.createElement('div');
+  el.className = 'kpi' + (cls ? ' ' + cls : '');
+  const s = document.createElement('small'); s.textContent = label;
+  const st = document.createElement('strong'); st.textContent = value;
+  const em = document.createElement('em'); em.textContent = foot;
+  el.append(s, st, em);
+  return el;
+}
+
+function renderHeaderAndOverview() {
+  const w = D.window || {};
+  const s = D.summary || {};
+  const cat = D.catalog || {};
+  document.getElementById('meta-window').textContent = `5年窗口 ${w.start} — ${w.end}`;
+  document.getElementById('meta-latest').textContent = `最新有效交易日 ${s.latest_data_date}`;
+  const csiTotal = cat.csi ? `中证官网 ${cat.csi.equity_total} 只（跟踪 ${cat.csi.tracked_total}）` : '内置中证官方分类';
+  const cniTotal = cat.cni ? `深证 ${cat.cni.sz_equity_with_pe} + 国证跨市场 ${cat.cni.gz_equity_with_pe}` : '内置国证官方分类';
+  document.getElementById('meta-catalog').textContent = `官方目录校验：${csiTotal} ｜ ${cniTotal}`;
+
+  const underAll = (D.items || []).filter(x => x.stats.under_threshold);
+  const lowest = underAll.length ? underAll[0] : (D.items || [])[0];
+  const ratio = s.total_screened ? (s.under_threshold_count / s.total_screened * 100) : 0;
+
+  document.getElementById('hero-kpis').replaceChildren(
+    makeKpi(`低于 ${w.threshold}% 分位指数`, `${s.under_threshold_count} 只`, `占评估池 ${s.total_screened} 只的 ${fmt(ratio, 1)}%`),
+    makeKpi('当前最低 5 年分位', lowest ? `${fmt(lowest.stats.percentile, 2)}%` : '—', lowest ? `${lowest.name}（${lowest.code}）PE ${fmt(lowest.stats.latest_pe, 2)}` : '—'),
+    makeKpi('有效数据截至日', s.latest_data_date || '—', `构建时间 ${D.generated_at || '—'}`),
+    makeKpi('覆盖三大官方体系', `${GROUPS.length} 大体系`, `日频主源 ${ (D.items || []).filter(x => x.freq === 'daily').length } 只 · 周频补充 ${ (D.items || []).filter(x => x.freq === 'weekly').length } 只`)
+  );
+
+  const cardsWrap = document.getElementById('group-cards');
+  cardsWrap.replaceChildren(...GROUPS.map(g => {
+    const gm = (s.by_group && s.by_group[g]) || { total: 0, under: 0, categories: {} };
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gcard' + (state.group === g ? ' active' : '');
+    btn.dataset.group = g;
+
+    const head = document.createElement('div'); head.className = 'gcard-head';
+    const title = document.createElement('span'); title.className = 'gcard-title'; title.textContent = g;
+    const badge = document.createElement('span'); badge.className = `badge ${GROUP_BADGE[g]}`;
+    badge.textContent = g === '中证指数' ? 'CSI 官方分类' : (g === '深证系列' ? '国证 1xx' : '国证 2xx');
+    head.append(title, badge);
+
+    const main = document.createElement('div'); main.className = 'gcard-main';
+    const strong = document.createElement('strong'); strong.textContent = `${gm.under} 只`;
+    const sub = document.createElement('span');
+    const pct = gm.total ? fmt(gm.under / gm.total * 100, 1) : '0.0';
+    sub.textContent = `/ 共评估 ${gm.total} 只（${pct}% 低于 ${w.threshold}% 分位）`;
+    main.append(strong, sub);
+
+    const cats = document.createElement('div'); cats.className = 'gcard-cats';
+    CATEGORIES.forEach(c => {
+      const info = gm.categories && gm.categories[c];
+      if (!info) return;
+      const tag = document.createElement('span');
+      tag.className = 'cat-tag' + (info.under > 0 ? ' hit' : '');
+      tag.textContent = `${c} ${info.under}/${info.total}`;
+      cats.append(tag);
+    });
+
+    btn.append(head, main, cats);
+    btn.addEventListener('click', () => {
+      state.group = (state.group === g) ? '全部' : g;
+      renderAll();
+      document.getElementById('screener').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return btn;
+  }));
+}
+
+function renderChips() {
+  const groupChips = document.getElementById('group-chips');
+  groupChips.replaceChildren(...['全部', ...GROUPS].map(g => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state.group === g ? ' active' : '');
+    b.setAttribute('aria-pressed', String(state.group === g));
+    b.textContent = g === '全部' ? '全部体系' : g;
+    b.addEventListener('click', () => { state.group = g; renderAll(); });
+    return b;
+  }));
+
+  const catChips = document.getElementById('cat-chips');
+  catChips.replaceChildren(...['全部', ...CATEGORIES].map(c => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state.category === c ? ' active' : '');
+    b.setAttribute('aria-pressed', String(state.category === c));
+    b.textContent = c === '全部' ? '全部分类' : c;
+    b.addEventListener('click', () => { state.category = c; renderAll(); });
+    return b;
+  }));
+
+  const thChips = document.getElementById('thresh-chips');
+  thChips.replaceChildren(...THRESHOLDS.map(t => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip' + (state.threshold === t.id ? ' active' : '');
+    b.setAttribute('aria-pressed', String(state.threshold === t.id));
+    b.textContent = t.label;
+    b.addEventListener('click', () => { state.threshold = t.id; renderAll(); });
+    return b;
+  }));
+
+  document.querySelectorAll('.gcard').forEach(el => {
+    el.classList.toggle('active', el.dataset.group === state.group);
+  });
+}
+
+function renderTable(filtered) {
+  const body = document.getElementById('table-body');
+  const thObj = THRESHOLDS.find(t => t.id === state.threshold) || THRESHOLDS[0];
+  document.getElementById('filter-status').textContent =
+    `当前筛选命中 ${filtered.length} 只指数（体系：${state.group} ｜ 分类：${state.category} ｜ 条件：${thObj.label}）`;
+
+  if (!filtered.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 12;
+    td.className = 'empty-box';
+    td.textContent = '当前筛选条件下暂无符合条件的指数，可尝试切换体系、分类或放宽分位阈值。';
+    tr.append(td);
+    body.replaceChildren(tr);
+    return;
+  }
+
+  body.replaceChildren(...filtered.map(it => {
+    const st = it.stats;
+    const key = itemKey(it);
+    const tr = document.createElement('tr');
+    if (key === state.selectedKey) tr.className = 'selected-row';
+
+    const tdName = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'idx-btn';
+    const strong = document.createElement('strong'); strong.textContent = it.name;
+    const codeSpan = document.createElement('span'); codeSpan.textContent = `${it.code} · ${it.api_code}`;
+    btn.append(strong, codeSpan);
+    btn.addEventListener('click', () => {
+      state.selectedKey = key;
+      renderTable(filtered);
+      renderDetail(it);
+      document.getElementById('visuals').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    tdName.append(btn);
+
+    const tdGroup = document.createElement('td');
+    const gb = document.createElement('span');
+    gb.className = `badge ${GROUP_BADGE[it.group]}`;
+    gb.textContent = it.group;
+    tdGroup.append(gb);
+
+    const tdCat = document.createElement('td');
+    tdCat.textContent = it.category;
+    tdCat.title = it.official_label || it.category;
+
+    const tdPct = document.createElement('td');
+    tdPct.className = 'num';
+    const pctWrap = document.createElement('div'); pctWrap.className = 'pct-cell';
+    const lvl = st.percentile < 20 ? 'low' : (st.percentile > 80 ? 'high' : 'mid');
+    const bar = document.createElement('div'); bar.className = 'pct-bar';
+    const fill = document.createElement('div'); fill.className = `pct-fill ${lvl}`;
+    fill.style.width = `${Math.max(2, Math.min(100, st.percentile))}%`;
+    const mark = document.createElement('div'); mark.className = 'pct-mark';
+    bar.append(fill, mark);
+    const pBadge = document.createElement('span');
+    pBadge.className = `badge ${st.is_stale ? 'stale' : lvl}`;
+    pBadge.textContent = `${fmt(st.percentile, 2)}%`;
+    pctWrap.append(bar, pBadge);
+    tdPct.append(pctWrap);
+
+    const mkNum = (v, suffix = '') => {
+      const td = document.createElement('td');
+      td.className = 'num';
+      td.textContent = v + suffix;
+      return td;
+    };
+
+    const gapSign = st.gap_to_p50_pct > 0 ? '+' : '';
+    const tdGap = mkNum(`${gapSign}${fmt(st.gap_to_p50_pct, 1)}`, '%');
+    tdGap.style.color = st.gap_to_p50_pct < 0 ? 'var(--green)' : (st.gap_to_p50_pct > 20 ? 'var(--rose)' : '');
+
+    const freqTag = it.freq === 'daily' ? '日' : '周';
+    const tdSample = mkNum(`${st.valid_count}${freqTag} / ${fmt(st.span_years, 1)}年`);
+
+    const tdDate = document.createElement('td');
+    tdDate.textContent = st.latest_date + (st.is_stale ? ' (滞后)' : '');
+
+    const tdSrc = document.createElement('td');
+    tdSrc.textContent = it.source;
+
+    tr.append(
+      tdName, tdGroup, tdCat, tdPct,
+      mkNum(fmt(st.latest_pe, 2)),
+      mkNum(fmt(st.p20, 2)),
+      mkNum(fmt(st.p50, 2)),
+      mkNum(fmt(st.p80, 2)),
+      tdGap, tdSample, tdDate, tdSrc
+    );
+    return tr;
+  }));
+}
+
+function renderRankChart(filtered) {
+  if (!charts.rank) return;
+  const top = filtered.slice(0, 25).slice().reverse();
+  const titleEl = document.getElementById('rank-title');
+  const subEl = document.getElementById('rank-sub');
+  if (!top.length) {
+    titleEl.textContent = '5 年 PE 分位排行';
+    subEl.textContent = '当前筛选条件无匹配数据';
+    charts.rank.clear();
+    return;
+  }
+  titleEl.textContent = `当前筛选 5 年 PE 分位排行（展示前 ${top.length} / ${filtered.length} 只）`;
+  subEl.textContent = '颜色区分三大体系：蓝=中证指数 ｜ 紫=深证系列 ｜ 棕=国证跨市场；虚线为 20% 分位线';
+
+  charts.rank.setOption({
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      confine: true,
+      formatter: params => {
+        const p = params[0];
+        const it = top[p.dataIndex];
+        if (!it) return '';
+        const st = it.stats;
+        return `<strong>${it.name}（${it.code}）</strong><br/>`
+          + `体系：${it.group} · ${it.category}<br/>`
+          + `5年 PE 分位：<b>${fmt(st.percentile, 2)}%</b><br/>`
+          + `最新 PE：${fmt(st.latest_pe, 2)}（P20: ${fmt(st.p20, 2)} / 中位: ${fmt(st.p50, 2)}）<br/>`
+          + `截至：${st.latest_date}（${it.source}）`;
+      }
+    },
+    grid: { top: 20, right: 44, bottom: 32, left: 108 },
+    xAxis: { type: 'value', min: 0, max: Math.max(25, Math.ceil(Math.max(...top.map(x => x.stats.percentile)) / 10) * 10), axisLabel: { formatter: '{value}%' } },
+    yAxis: {
+      type: 'category',
+      data: top.map(it => it.name),
+      axisLabel: { fontSize: 12, color: '#101014' }
+    },
+    series: [{
+      type: 'bar',
+      barMaxWidth: 18,
+      data: top.map(it => ({
+        value: it.stats.percentile,
+        itemStyle: {
+          color: GROUP_COLORS[it.group] || '#242353',
+          borderRadius: [0, 5, 5, 0],
+          opacity: itemKey(it) === state.selectedKey ? 1 : 0.82
+        }
+      })),
+      label: { show: true, position: 'right', formatter: p => `${fmt(p.value, 1)}%`, fontSize: 11, color: '#27272a' },
+      markLine: {
+        symbol: 'none',
+        silent: true,
+        lineStyle: { color: '#1e6f4c', type: 'dashed', width: 1.6 },
+        label: { formatter: '20% 分位线', position: 'insideEndTop', color: '#1e6f4c', fontSize: 11 },
+        data: [{ xAxis: D.window.threshold }]
+      }
+    }]
+  }, true);
+
+  charts.rank.off('click');
+  charts.rank.on('click', params => {
+    const it = top[params.dataIndex];
+    if (!it) return;
+    state.selectedKey = itemKey(it);
+    renderTable(filtered);
+    renderRankChart(filtered);
+    renderDetail(it);
+  });
+}
+
+function renderDetail(it) {
+  const titleEl = document.getElementById('detail-title');
+  const subEl = document.getElementById('detail-sub');
+  const kpiWrap = document.getElementById('detail-kpis');
+  if (!it) {
+    titleEl.textContent = '单指数近五年 PE(TTM) 走势';
+    subEl.textContent = '暂无可展示指数';
+    kpiWrap.replaceChildren();
+    if (charts.detail) charts.detail.clear();
+    return;
+  }
+  const st = it.stats;
+  titleEl.textContent = `${it.name}（${it.code}）· 近五年滚动市盈率`;
+  subEl.textContent = `${it.group} · ${it.official_label || it.category} ｜ 数据源：${it.source}（${it.freq === 'daily' ? '日频全样本计算，图上按周抽样' : '周频'}，${st.first_date} 至 ${st.latest_date}）`;
+
+  const mkDkpi = (k, v) => {
+    const d = document.createElement('div'); d.className = 'dkpi';
+    const s = document.createElement('small'); s.textContent = k;
+    const b = document.createElement('strong'); b.textContent = v;
+    d.append(s, b);
+    return d;
+  };
+  kpiWrap.replaceChildren(
+    mkDkpi('最新 PE(TTM)', `${fmt(st.latest_pe, 2)} 倍`),
+    mkDkpi('5 年 PE 百分位', `${fmt(st.percentile, 2)}%`),
+    mkDkpi('5 年 P20 / 中位数', `${fmt(st.p20, 2)} / ${fmt(st.p50, 2)}`),
+    mkDkpi('5 年区间 / 样本', `${fmt(st.min_pe, 1)}–${fmt(st.max_pe, 1)}（${st.valid_count}条）`)
+  );
+
+  if (!charts.detail) return;
+  const dates = it.series.map(p => p[0]);
+  const vals = it.series.map(p => p[1]);
+  const color = GROUP_COLORS[it.group] || '#242353';
+
+  charts.detail.setOption({
+    tooltip: {
+      trigger: 'axis',
+      confine: true,
+      valueFormatter: v => (v == null ? '—' : `${fmt(v, 2)} 倍`)
+    },
+    grid: { top: 34, right: 62, bottom: 58, left: 54 },
+    xAxis: { type: 'category', boundaryGap: false, data: dates, axisLabel: { hideOverlap: true, fontSize: 11 } },
+    yAxis: { type: 'value', name: 'PE(倍)', scale: true, splitLine: { lineStyle: { color: '#ececef' } } },
+    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 8, height: 18 }],
+    series: [{
+      name: 'PE(TTM)',
+      type: 'line',
+      showSymbol: false,
+      data: vals,
+      lineStyle: { color, width: 2.2 },
+      itemStyle: { color },
+      areaStyle: { color, opacity: 0.08 },
+      markLine: {
+        symbol: 'none',
+        silent: true,
+        label: { formatter: p => `${p.name} ${fmt(p.value, 1)}`, fontSize: 11 },
+        data: [
+          { name: 'P20', yAxis: st.p20, lineStyle: { color: '#1e6f4c', type: 'dashed', width: 1.5 } },
+          { name: 'P50', yAxis: st.p50, lineStyle: { color: '#3f3f46', type: 'dashed', width: 1.2 } },
+          { name: 'P80', yAxis: st.p80, lineStyle: { color: '#a9283c', type: 'dashed', width: 1.2 } }
+        ]
+      },
+      markPoint: {
+        symbolSize: 8,
+        symbol: 'circle',
+        label: { show: true, position: 'top', formatter: () => `最新 ${fmt(st.latest_pe, 2)}`, fontSize: 11, color: '#101014' },
+        data: [{ coord: [dates[dates.length - 1], vals[vals.length - 1]], itemStyle: { color: '#1e6f4c' } }]
+      }
+    }]
+  }, true);
+}
+
+function downloadFilteredCsv() {
+  const filtered = getFilteredItems();
+  const headers = ['指数体系', '官方分类', '细分类别', '指数代码', '指数简称', '最新PE(TTM)', '5年PE百分位(%)', '5年P20', '5年中位数', '5年P80', '较中位数(%)', '有效样本数', '数据跨度(年)', '最新有效日', '数据频率', '数据来源'];
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [headers.map(esc).join(',')];
+  filtered.forEach(it => {
+    const st = it.stats;
+    lines.push([
+      it.group, it.category, it.official_label || it.category, it.code, it.name,
+      st.latest_pe, st.percentile, st.p20, st.p50, st.p80, st.gap_to_p50_pct,
+      st.valid_count, st.span_years, st.latest_date,
+      it.freq === 'daily' ? '日频' : '周频', it.source
+    ].map(esc).join(','));
+  });
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `pe_screener_${D.summary?.latest_data_date || 'export'}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderAll() {
+  renderChips();
+  const filtered = getFilteredItems();
+  let active = filtered.find(it => itemKey(it) === state.selectedKey);
+  if (!active && filtered.length) {
+    active = filtered[0];
+    state.selectedKey = itemKey(active);
+  }
+  renderTable(filtered);
+  renderRankChart(filtered);
+  renderDetail(active || null);
+}
+
+function init() {
+  if (!D || D.schema !== 1 || !Array.isArray(D.items) || !D.items.length) {
+    document.getElementById('filter-status').textContent = '筛选快照数据不完整或尚未生成。';
+    return;
+  }
+  renderHeaderAndOverview();
+  document.getElementById('search-input').addEventListener('input', e => {
+    state.query = e.target.value;
+    renderAll();
+  });
+  document.getElementById('sort-select').addEventListener('change', e => {
+    state.sort = e.target.value;
+    renderAll();
+  });
+  document.getElementById('export-csv-btn').addEventListener('click', downloadFilteredCsv);
+
+  if (typeof echarts !== 'undefined') {
+    charts.rank = echarts.init(document.getElementById('chart-rank'));
+    charts.detail = echarts.init(document.getElementById('chart-detail'));
+    window.addEventListener('resize', () => Object.values(charts).forEach(c => c.resize()));
+  } else {
+    document.getElementById('rank-sub').textContent = '图表库未加载；上方筛选表与数值仍可正常阅读和导出。';
+  }
+  renderAll();
+}
+
+window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

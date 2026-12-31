@@ -9,9 +9,11 @@ on:
       - 'docs/risk.html'
       - 'docs/sentiment.html'
       - 'docs/congestion.html'
+      - 'docs/pe_screener.html'
       - 'risk_indicator/**'
       - 'sentiment/**'
       - 'congestion/**'
+      - 'pe_screener/**'
       - 'portal_template.html'
       - 'build_portal.py'
       - '.github/workflows/update.yml'
@@ -47,14 +49,15 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - name: 校验风险、恐慌贪心与大盘拥挤度快照并重建门户
+      - name: 校验风险、恐慌贪心、大盘拥挤度与PE低位筛选快照并重建门户
         shell: bash
         run: |
           set -o pipefail
-          python -m unittest tests.test_risk_indicator tests.test_sentiment tests.test_congestion -v
+          python -m unittest tests.test_risk_indicator tests.test_sentiment tests.test_congestion tests.test_pe_screener -v
           python risk_indicator/build.py --input risk_indicator/ratio_snapshot.csv --output docs/risk.html
           python sentiment/build.py --input sentiment/snapshot.csv --output docs/sentiment.html
           python congestion/build.py --snapshot congestion/snapshot.csv --index-snapshot congestion/index_snapshot.csv --output docs/congestion.html
+          python pe_screener/build.py --input pe_screener/snapshot.json --output docs/pe_screener.html
           python build_portal.py --input portal_template.html --output docs/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -162,7 +165,20 @@ jobs:
         run: |
           set -o pipefail
           python -u congestion/build.py --snapshot congestion/snapshot.csv --index-snapshot congestion/index_snapshot.csv --output docs/congestion.html 2>&1 | tee -a logs/workflow.log
-      - name: 生成七模块门户
+      - name: 模块之间等待（低频顺序运行）
+        run: sleep 10
+      - name: 筛选近5年PE低于20%百分位指数（中证/深证/国证，失败不阻断）
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u -m pe_screener --interval 0.8 --output pe_screener/snapshot.json --csv-under pe_screener/screened_under_20.csv --csv-all pe_screener/all_indices_pe.csv --excel data/指数5年PE低位筛选.xlsx --markdown data/指数5年PE低位筛选.md --quiet 2>&1 | tee -a logs/workflow.log
+      - name: 构建指数PE低位筛选页面
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u pe_screener/build.py --input pe_screener/snapshot.json --output docs/pe_screener.html 2>&1 | tee -a logs/workflow.log
+      - name: 生成八模块门户
         shell: bash
         run: |
           set -o pipefail
@@ -179,7 +195,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/margin.html docs/valuation.html docs/relative_valuation.html docs/buffett.html docs/risk.html docs/sentiment.html docs/congestion.html docs/index.html sentiment/snapshot.csv risk_indicator/ratio_snapshot.csv risk_indicator/auto_float_cap.csv congestion/snapshot.csv congestion/index_snapshot.csv
+          git add docs/margin.html docs/valuation.html docs/relative_valuation.html docs/buffett.html docs/risk.html docs/sentiment.html docs/congestion.html docs/pe_screener.html docs/index.html sentiment/snapshot.csv risk_indicator/ratio_snapshot.csv risk_indicator/auto_float_cap.csv congestion/snapshot.csv congestion/index_snapshot.csv pe_screener/snapshot.json pe_screener/screened_under_20.csv pe_screener/all_indices_pe.csv
           if git diff --cached --quiet; then
             echo "仓库页面与快照均无变化，跳过提交。" | tee -a logs/workflow.log
             exit 0
@@ -197,6 +213,7 @@ jobs:
           name: market-run-${{ github.run_id }}
           path: |
             data/*.xlsx
+            data/*.md
             data/buffett.json
             data/buffett_indicator_data.csv
             data/valuation.json
@@ -207,6 +224,9 @@ jobs:
             risk_indicator/run.log
             congestion/snapshot.csv
             congestion/index_snapshot.csv
+            pe_screener/snapshot.json
+            pe_screener/screened_under_20.csv
+            pe_screener/all_indices_pe.csv
             run.log
             logs/workflow.log
           if-no-files-found: warn
