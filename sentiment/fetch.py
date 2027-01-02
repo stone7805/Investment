@@ -46,7 +46,11 @@ def bucket_counts(frame: pd.DataFrame, days_col: str) -> dict:
     """对连涨/连跌天数列分档计数：恰 3/4/5 天与 >=3 天合计（含 6 天以上尾部）。"""
     if days_col not in frame.columns:
         raise ValueError(f"快照缺少列：{days_col}")
+    if frame.empty:
+        raise ValueError(f"快照表格为空（{days_col}）")
     days = pd.to_numeric(frame[days_col], errors="coerce").dropna().astype(int)
+    if days.empty:
+        raise ValueError(f"快照列 {days_col} 不含有效整数天数")
     return {
         "n3": int((days == 3).sum()),
         "n4": int((days == 4).sum()),
@@ -110,9 +114,10 @@ def atomic_write_rows(csv_path: Path, rows: list[dict]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             import csv as _csv
-            w = _csv.DictWriter(f, fieldnames=COLUMNS)
+            w = _csv.DictWriter(f, fieldnames=COLUMNS, lineterminator="\n")
             w.writeheader()
             w.writerows(rows)
+        os.chmod(tmp, 0o644)
         os.replace(tmp, csv_path)
     finally:
         if os.path.exists(tmp):
@@ -235,20 +240,26 @@ def fetch_ths_direct() -> tuple[dict, dict]:
         referer = f"https://data.10jqka.com.cn/rank/{kind}/"
         frames = []
         page, total_page = 1, 1
+        page_info_found = False
+        stopped_below_3 = False
         while page <= total_page:
             html, df = fetch_page(kind, page, referer)
             if page == 1:
                 m = re.search(r'class="page_info"[^>]*>\s*\d+\s*/\s*(\d+)', html)
                 if m:
                     total_page = int(m.group(1))
+                    page_info_found = True
             frames.append(df)
             if days_col in df.columns:
                 vals = pd.to_numeric(df[days_col], errors="coerce").dropna()
                 if not vals.empty and int(vals.min()) < 3:
+                    stopped_below_3 = True
                     break
             page += 1
             if page <= total_page:
                 time.sleep(0.6)
+        if not page_info_found and not stopped_below_3:
+            raise ValueError(f"{kind} 缺少 page_info 分页信息且首页最小天数>=3，疑似改版截断")
         frame = pd.concat(frames, ignore_index=True)
         if "股票代码" in frame.columns:
             frame = frame.drop_duplicates(subset=["股票代码"], keep="first")
@@ -343,25 +354,59 @@ def fetch_total_a() -> tuple[int, str]:
 
 
 def fetch_sh_closes(start: str, end: str) -> dict[str, float]:
-    """上证指数收盘价：优先腾讯K线直连（requests带超时），失败降级akshare。"""
+    """上证指数收盘价（不复权）：优先腾讯K线分页直连（requests带超时），失败降级akshare。"""
+    from datetime import timedelta
     import re
     import requests
 
     def tencent():
-        url = ("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-               f"?param=sh000001,day,{start},{end},800,qfq")
-        r = requests.get(url, timeout=(10, 20),
-                         headers={"User-Agent": "Mozilla/5.0"})
-        r.raise_for_status()
-        rows = re.findall(
-            r'\["(20\d\d-\d\d-\d\d)","([\d.]+)","([\d.]+)","([\d.]+)","([\d.]+)"',
-            r.text)
-        if not rows:
+        cur_end = date.fromisoformat(end)
+        start_d = date.fromisoformat(start)
+        closes: dict[str, float] = {}
+        prev_earliest: str | None = None
+        for page_idx in range(40):
+            url = ("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+                   f"?param=sh000001,day,{start},{cur_end.isoformat()},800,")
+            r = requests.get(url, timeout=(10, 20),
+                             headers={"User-Agent": "Mozilla/5.0"})
+            r.raise_for_status()
+            page_rows: list[tuple[str, float]] = []
+            try:
+                payload = r.json()
+                node = ((payload.get("data") or {}).get("sh000001") or {}) if isinstance(payload, dict) else {}
+                klines = node.get("day") or node.get("qfqday") or []
+                for bar in klines:
+                    if isinstance(bar, (list, tuple)) and len(bar) >= 3:
+                        d_str = str(bar[0])[:10]
+                        c_val = float(bar[2])
+                        if start <= d_str <= end and math.isfinite(c_val) and c_val > 0:
+                            page_rows.append((d_str, c_val))
+            except ValueError:
+                matched = re.findall(
+                    r'\["(20\d\d-\d\d-\d\d)","([\d.]+)","([\d.]+)","([\d.]+)","([\d.]+)"',
+                    r.text)
+                for d_str, _o, c_str, _h, _l in matched:
+                    if start <= d_str <= end:
+                        page_rows.append((d_str, float(c_str)))
+            if not page_rows:
+                break
+            for d_str, c_val in page_rows:
+                closes[d_str] = c_val
+            earliest = min(d_str for d_str, _ in page_rows)
+            if earliest <= start or (prev_earliest is not None and earliest >= prev_earliest):
+                break
+            prev_earliest = earliest
+            cur_end = date.fromisoformat(earliest) - timedelta(days=1)
+            if cur_end < start_d:
+                break
+            if page_idx >= 0:
+                time.sleep(0.35)
+        if not closes:
             raise ValueError("腾讯K线接口无数据")
-        return {d: float(c) for d, o, c, h, l in rows if start <= d <= end}
+        return closes
 
     try:
-        return _hard_timeout(60)(tencent)()
+        return _hard_timeout(90)(tencent)()
     except Exception as exc:
         LOG.warning("腾讯K线失败：%s；改用 akshare", exc)
 
@@ -371,15 +416,27 @@ def fetch_sh_closes(start: str, end: str) -> dict[str, float]:
             hist = ak.index_zh_a_hist(symbol="000001", period="daily",
                                       start_date=start.replace("-", ""),
                                       end_date=end.replace("-", ""))
+            if hist is None or hist.empty:
+                raise ValueError("index_zh_a_hist 返回空表")
             dates = pd.to_datetime(hist["日期"]).dt.strftime("%Y-%m-%d")
-            return dict(zip(dates, pd.to_numeric(hist["收盘"]).astype(float)))
+            out = {d: c for d, c in zip(dates, pd.to_numeric(hist["收盘"]).astype(float))
+                   if start <= d <= end and math.isfinite(c) and c > 0}
+            if not out:
+                raise ValueError("index_zh_a_hist 区间内无有效收盘价")
+            return out
         except Exception as exc:
             LOG.warning("index_zh_a_hist 失败：%s；改用 stock_zh_index_daily", exc)
             time.sleep(5)
             daily = ak.stock_zh_index_daily(symbol="sh000001")
+            if daily is None or daily.empty:
+                raise ValueError("stock_zh_index_daily 返回空表")
             dates = pd.to_datetime(daily["date"]).dt.strftime("%Y-%m-%d")
             closes = pd.to_numeric(daily["close"]).astype(float)
-            return {d: c for d, c in zip(dates, closes) if start <= d <= end}
+            out = {d: c for d, c in zip(dates, closes)
+                   if start <= d <= end and math.isfinite(c) and c > 0}
+            if not out:
+                raise ValueError("stock_zh_index_daily 区间内无有效收盘价")
+            return out
 
     return _hard_timeout(120)(via_akshare)()
 
@@ -496,21 +553,41 @@ def run(csv_path: Path, source: str = "ths", force: bool = False,
         closes = fetch_sh_closes("2024-01-01", day)
         sh = closes.get(day)
     except Exception as exc:
-        LOG.warning("上证指数获取失败：%s；sh 留空待下次回填", exc)
+        LOG.warning("上证指数获取失败：%s", exc)
         closes = {}
-    if not force and closes and day not in closes:
-        LOG.info("上证指数历史已获取（末日 %s），但不含今日 %s，疑似法定休市日，跳过写入。",
-                 max(closes), day)
-        return 0
+    if not force:
+        if not closes:
+            LOG.warning("无法获取上证指数以核验 %s 是否为交易日：放弃本次写入，防止休市日误写。", day)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                if emit_ci_annotation:
+                    print(f"::warning title=恐慌贪心交易日核验失败::上证指数获取失败，无法确认 {day} 是否开市，未修改快照", flush=True)
+                return 1
+            return 0
+        if day not in closes:
+            LOG.info("上证指数历史已获取（末日 %s），但不含今日 %s，疑似法定休市日，跳过写入。",
+                     max(closes), day)
+            return 0
     row = make_row(day, total, up, dn, sh)
     rows = read_rows(csv_path) if csv_path.exists() else []
     n = backfill_sh(rows, closes)
     if n:
         LOG.info("回填历史上证指数 %d 条", n)
-    # 先写回填后的历史，再幂等追加当日（append_row 内部再次读取并原子写回）
-    if n:
-        atomic_write_rows(csv_path, rows)
-    action = append_row(csv_path, row)
+    # 合并历史回填与当日幂等追加为单次原子写回，避免双写盘半更新状态
+    action = "appended"
+    for i, old in enumerate(rows):
+        if old["date"] == row["date"]:
+            merged = dict(old)
+            merged.update({k: v for k, v in row.items() if v != ""})
+            if row.get("sh") in ("", None) and old.get("sh"):
+                merged["sh"] = old["sh"]
+            rows[i] = merged
+            action = "replaced"
+            break
+    else:
+        if rows and row["date"] <= rows[-1]["date"]:
+            raise ValueError(f"新日期 {row['date']} 不晚于快照末日 {rows[-1]['date']}，拒绝乱序追加")
+        rows.append(row)
+    atomic_write_rows(csv_path, rows)
     LOG.info("快照已%s：%s up3p=%.2f%% dn3p=%.2f%%", action, day, row["up3p"], row["dn3p"])
     return 0
 
@@ -528,8 +605,8 @@ def main() -> int:
     try:
         return run(args.csv, source=args.source, force=args.force, emit_ci_annotation=True)
     except Exception:
-        LOG.exception("抓取异常：不修改快照，退出码 0（不阻断部署）")
-        return 0
+        LOG.exception("抓取异常：不修改快照")
+        return 1 if os.environ.get("GITHUB_ACTIONS") == "true" else 0
 
 
 if __name__ == "__main__":

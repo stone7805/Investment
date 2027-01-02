@@ -56,8 +56,11 @@ def load_snapshot(source: Path) -> dict:
         raise ValueError("当日A股总数必须为正")
     rows = []
     for r in df.itertuples(index=False):
-        up_parts = int(r.up3) + int(r.up4) + int(r.up5)
-        dn_parts = int(r.dn3) + int(r.dn4) + int(r.dn5)
+        counts = (int(r.up3), int(r.up4), int(r.up5), int(r.dn3), int(r.dn4), int(r.dn5))
+        if any(c < 0 for c in counts):
+            raise ValueError(f"{r.date} 连涨/连跌分档家数不得为负：{counts}")
+        up_parts = counts[0] + counts[1] + counts[2]
+        dn_parts = counts[3] + counts[4] + counts[5]
         # 合计占比换算回家数（两位小数舍入容差 0.01% * total + 1）
         tol = total.iloc[len(rows)] * 0.0001 + 1
         if r.up3p / 100 * total.iloc[len(rows)] + tol < up_parts:
@@ -69,9 +72,9 @@ def load_snapshot(source: Path) -> dict:
             raise ValueError(f"{r.date} 上证指数非法：{r.sh}")
         rows.append({
             "date": r.date, "total": int(r.total),
-            "up3": int(r.up3), "up4": int(r.up4), "up5": int(r.up5),
+            "up3": counts[0], "up4": counts[1], "up5": counts[2],
             "up3p": float(r.up3p),
-            "dn3": int(r.dn3), "dn4": int(r.dn4), "dn5": int(r.dn5),
+            "dn3": counts[3], "dn4": counts[4], "dn5": counts[5],
             "dn3p": float(r.dn3p), "sh": sh,
         })
 
@@ -100,6 +103,9 @@ def load_snapshot(source: Path) -> dict:
 
 
 def build(source: Path, target: Path, template: Path | None = None) -> dict:
+    import os
+    import tempfile
+
     payload = load_snapshot(source)
     template = template or Path(__file__).resolve().parent / "template.html"
     html = template.read_text(encoding="utf-8")
@@ -108,8 +114,17 @@ def build(source: Path, target: Path, template: Path | None = None) -> dict:
     inline = (json.dumps(payload, ensure_ascii=False, allow_nan=False,
                          separators=(",", ":"))
               .replace("<", "\\u003c").replace(">", "\\u003e"))
+    rendered = html.replace(MARKER, inline)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(html.replace(MARKER, inline), encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(prefix="sentiment-page-", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(rendered)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     LOG.info("已生成恐慌贪心页 %s；样本 %d 个交易日（%s ~ %s）",
              target, payload["count"], payload["start"], payload["end"])
     return payload

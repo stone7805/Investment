@@ -239,6 +239,100 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(n, 5584)
         self.assertIn("新浪", note)
 
+    def test_run_refuses_write_when_sh_fetch_fails_on_potential_holiday(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "snapshot.csv"
+            bj = ZoneInfo("Asia/Shanghai")
+            holiday = datetime(2026, 10, 1, 15, 30, tzinfo=bj)
+            up, dn = synth_frames()
+            with mock.patch("sentiment.fetch.fetch_ths_snapshot",
+                            return_value=(bucket_counts(up, "连涨天数"),
+                                          bucket_counts(dn, "连跌天数"))), \
+                 mock.patch("sentiment.fetch.fetch_total_a", return_value=(5300, "mock")), \
+                 mock.patch("sentiment.fetch.fetch_sh_closes", side_effect=TimeoutError("sh down")), \
+                 mock.patch("sentiment.fetch.time.sleep"), \
+                 mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
+                rc = run(path, now=holiday)
+            self.assertEqual(rc, 1)
+            self.assertFalse(path.exists())
+
+    def test_fetch_sh_closes_paginates_beyond_800_bars_and_unadjusted(self):
+        from datetime import date, timedelta
+        from sentiment.fetch import fetch_sh_closes
+
+        # 构造 900 个交易日（超过单次 800 根上限）
+        all_days = []
+        d = date(2024, 1, 2)
+        while len(all_days) < 900:
+            if d.weekday() < 5:
+                all_days.append(d.isoformat())
+            d += timedelta(days=1)
+        seen_urls = []
+
+        def fake_get(url, **kwargs):
+            seen_urls.append(url)
+            # 解析 param=sh000001,day,start,end,limit,...
+            param = url.split("param=")[1]
+            parts = param.split(",")
+            p_start, p_end = parts[2], parts[3]
+            sub = [x for x in all_days if p_start <= x <= p_end]
+            # 模拟腾讯单次返回不超过 800 根（取末尾 800 根）
+            chunk = sub[-800:]
+            payload = {"data": {"sh000001": {"day": [[x, "3000", "3100.5", "3120", "2990"] for x in chunk]}}}
+            resp = mock.Mock()
+            resp.text = json.dumps(payload)
+            resp.json.return_value = payload
+            resp.raise_for_status.return_value = None
+            return resp
+
+        with mock.patch("requests.get", side_effect=fake_get), \
+             mock.patch("sentiment.fetch.time.sleep"):
+            closes = fetch_sh_closes(all_days[0], all_days[-1])
+
+        self.assertEqual(len(closes), 900)
+        self.assertIn(all_days[0], closes)
+        self.assertIn(all_days[-1], closes)
+        self.assertGreaterEqual(len(seen_urls), 2)
+        self.assertTrue(all(",qfq" not in u for u in seen_urls))
+
+    def test_bucket_counts_rejects_empty_or_dirty_and_missing_page_info(self):
+        from sentiment.fetch import fetch_ths_direct
+
+        with self.assertRaises(ValueError):
+            bucket_counts(pd.DataFrame({"股票代码": [], "连涨天数": []}), "连涨天数")
+        with self.assertRaises(ValueError):
+            bucket_counts(pd.DataFrame({"股票代码": ["000001"], "连涨天数": ["--"]}), "连涨天数")
+
+        # 模拟 page_info 改版消失且第 1 页最小天数仍 >= 3（存在静默截断风险）
+        truncated_html = (
+            '<div class="new_pager">1/12</div>'
+            '<table><tr><th>股票代码</th><th>连涨天数</th></tr>'
+            '<tr><td>000001</td><td>5</td></tr>'
+            '<tr><td>000002</td><td>4</td></tr></table>'
+        )
+        fake_resp = mock.Mock(status_code=200, content=truncated_html.encode("gb18030"), text=truncated_html)
+        with mock.patch("sentiment.fetch._make_ths_v_generator", return_value=lambda: "tok"), \
+             mock.patch("requests.Session.get", return_value=fake_resp), \
+             mock.patch("sentiment.fetch.time.sleep"):
+            with self.assertRaises(ValueError):
+                fetch_ths_direct()
+
+    def test_atomic_write_uses_lf_and_ci_main_returns_nonzero_on_exception(self):
+        from sentiment.fetch import atomic_write_rows, main
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "snapshot.csv"
+            up, dn = synth_frames()
+            r = make_row("2026-12-24", 100, bucket_counts(up, "连涨天数"),
+                         bucket_counts(dn, "连跌天数"), 3100.0)
+            atomic_write_rows(p, [r])
+            self.assertNotIn(b"\r\n", p.read_bytes())
+
+            with mock.patch("sentiment.fetch.run", side_effect=RuntimeError("boom")), \
+                 mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}), \
+                 mock.patch("sys.argv", ["fetch.py", "--csv", str(p)]):
+                self.assertEqual(main(), 1)
+
+
 
 class BuildTests(unittest.TestCase):
     def test_repo_snapshot_shape(self):
@@ -296,6 +390,7 @@ class BuildTests(unittest.TestCase):
             "pct_over_100": lambda i, r: r.update(up3p=120) if i == 0 else None,
             "sum_lt_parts": lambda i, r: r.update(dn3p=0.1) if i == 0 else None,
             "bad_sh": lambda i, r: r.update(sh=-5) if i == 0 else None,
+            "negative_counts": lambda i, r: r.update(up3=-10, up3p=0.0) if i == 0 else None,
         }
         for name, mutate in cases.items():
             with tempfile.TemporaryDirectory() as temp, self.subTest(case=name):
