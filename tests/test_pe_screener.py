@@ -319,6 +319,255 @@ class CatalogAndFetcherTests(unittest.TestCase):
                 )
             self.assertEqual(snap.read_bytes(), before_snap)
 
+    def test_stale_only_results_rejected_and_rounding_boundary_consistent(self):
+        end = date(2026, 12, 30)
+        stale_end = date(2025, 5, 21)
+        stale_rows = _make_daily_rows(end=stale_end, count=100, latest_pe=10.5)
+        fake_universe = [
+            {"code": "000300", "name": "沪深300", "group": "中证指数", "category": "规模",
+             "official_label": "中证-规模", "official_series": "中证系列",
+             "api_codes": ["000300.SH"], "danjuan_code": None, "csi_supported": False, "tracked": True},
+        ]
+
+        class _NoopLegu:
+            def fetch_pe(self, *_a, **_k):
+                return []
+
+        # H7: 100% 过期数据不得通过成功率门禁并覆写线上快照
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "snapshot.json"
+            csv_u = Path(tmp) / "under.csv"
+            snap.write_text('{"keep":"old"}', encoding="utf-8")
+            csv_u.write_text("old-under\n", encoding="utf-8")
+            fetcher = MultiSourcePEFetcher(
+                interval=0.0, use_cache=False,
+                jcs_fn=lambda *_a, **_k: stale_rows,
+                dj_fn=lambda *_a, **_k: [],
+                csi_fn=lambda *_a, **_k: [],
+                legu_client=_NoopLegu(),  # type: ignore[arg-type]
+            )
+            with self.assertRaisesRegex(RuntimeError, "新鲜|有效获取比例过低"):
+                run_screen(
+                    universe_mode="curated",
+                    end=end,
+                    fetcher=fetcher,
+                    universe_builder=lambda **_kw: (fake_universe, {"synced": False}),
+                    output_snapshot=snap,
+                    output_csv_under=csv_u,
+                )
+            self.assertEqual(snap.read_text(encoding="utf-8"), '{"keep":"old"}')
+            self.assertEqual(csv_u.read_text(encoding="utf-8"), "old-under\n")
+
+        # H8: 分位四舍五入边界（n=4001, k=800 -> 19.995001% 四舍五入为 20.0）不得触发 check_snapshot 崩溃
+        days = pd.bdate_range(end=end, periods=4001)
+        vals = [float(i + 1) for i in range(4000)] + [800.0]
+        valid = [(ts.date().isoformat(), v) for ts, v in zip(days, vals)]
+        audit = {"total_rows": 4001, "valid_count": 4001, "missing_count": 0}
+        stats = compute_pe_stats(valid, audit, end=end, freq="daily", threshold=20.0)
+        rec = {
+            "code": "000300", "name": "沪深300", "group": "中证指数", "category": "规模",
+            "official_label": "中证-规模", "official_series": "中证", "tracked": True,
+            "source": "韭圈儿", "freq": "daily", "api_code": "000300.SH",
+            "stats": stats, "series": downsample_series(valid),
+        }
+        payload = build_snapshot_payload([rec], start=days[0].date(), end=end, years=16, threshold=20.0)
+        check_snapshot(payload)
+
+    def test_cache_preserves_audit_isolates_group_and_invalidates_stale_or_preclose(self):
+        from datetime import datetime
+        from unittest import mock
+        from zoneinfo import ZoneInfo
+
+        bj = ZoneInfo("Asia/Shanghai")
+        end = date(2026, 12, 30)
+        start = date(2021, 12, 30)
+
+        # 构造含 5 条缺失/负值的原始序列
+        raw_t_minus_1 = _make_daily_rows(end=date(2026, 12, 29), count=100, latest_pe=19.95)
+        for i in range(5):
+            raw_t_minus_1[i] = (raw_t_minus_1[i][0], -1.0 if i % 2 else None)
+        raw_t = raw_t_minus_1 + [("2026-12-30", 12.0)]
+
+        item_csi = {
+            "code": "399975", "name": "证券公司", "group": "中证指数", "category": "行业",
+            "official_label": "中证-行业", "official_series": "中证",
+            "api_codes": ["399975.CSI"], "danjuan_code": None, "csi_supported": False, "tracked": True,
+        }
+        item_sz = {
+            "code": "399975", "name": "证券公司深证", "group": "深证系列", "category": "行业",
+            "official_label": "深证-行业", "official_series": "深证",
+            "api_codes": ["399975.SZ"], "danjuan_code": None, "csi_supported": False, "tracked": True,
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            calls = []
+
+            def jcs_seq(api_code, *_a, **_k):
+                calls.append(api_code)
+                if api_code == "399975.SZ":
+                    return _make_daily_rows(end=end, count=100, latest_pe=29.95)
+                # 第 1 次（盘前 09:17）返回至 T-1，第 2 次（盘后 15:37）返回至 T
+                return raw_t_minus_1 if calls.count("399975.CSI") == 1 else raw_t
+
+            fetcher = MultiSourcePEFetcher(interval=0.0, cache_dir=cache_dir, use_cache=True, jcs_fn=jcs_seq)
+
+            # 1) 盘前 09:17 抓取 T-1 数据
+            with mock.patch("pe_screener.fetch._bj_now", return_value=datetime(2026, 12, 30, 9, 17, tzinfo=bj)):
+                r_pre = fetcher.fetch_one(item_csi, start, end, today=end, threshold=20.0)
+            assert r_pre is not None
+            self.assertEqual(r_pre["stats"]["missing_count"], 5)
+            self.assertEqual(r_pre["stats"]["total_rows"], 100)
+
+            # 2) 盘前二次重跑命中缓存：必须保留 missing_count=5 与 total_rows=100
+            with mock.patch("pe_screener.fetch._bj_now", return_value=datetime(2026, 12, 30, 10, 0, tzinfo=bj)):
+                r_pre2 = fetcher.fetch_one(item_csi, start, end, today=end, threshold=20.0)
+            assert r_pre2 is not None
+            self.assertEqual(calls.count("399975.CSI"), 1)
+            self.assertEqual(r_pre2["stats"]["missing_count"], 5)
+            self.assertEqual(r_pre2["stats"]["total_rows"], 100)
+
+            # 3) 盘后 15:37 重跑：盘前缓存（latest_date < end）必须失效并拉取当日收盘新数据
+            with mock.patch("pe_screener.fetch._bj_now", return_value=datetime(2026, 12, 30, 15, 37, tzinfo=bj)):
+                r_post = fetcher.fetch_one(item_csi, start, end, today=end, threshold=20.0)
+            assert r_post is not None
+            self.assertEqual(calls.count("399975.CSI"), 2)
+            self.assertEqual(r_post["stats"]["latest_date"], "2026-12-30")
+            self.assertEqual(r_post["stats"]["latest_pe"], 12.0)
+
+            # 4) 不同 group 同 code 不得缓存碰撞
+            with mock.patch("pe_screener.fetch._bj_now", return_value=datetime(2026, 12, 30, 15, 37, tzinfo=bj)):
+                r_sz = fetcher.fetch_one(item_sz, start, end, today=end, threshold=20.0)
+            assert r_sz is not None
+            self.assertEqual(r_sz["api_code"], "399975.SZ")
+            self.assertAlmostEqual(r_sz["stats"]["latest_pe"], 29.95, places=2)
+
+            # 5) 过期缓存（lag > 14d）不得直接返回，必须重新请求上游
+            stale_cache = fetcher._cache_path(item_csi, start, end)
+            assert stale_cache is not None
+            stale_cache.write_text(json.dumps({
+                "source": "韭圈儿", "freq": "daily", "api_code": "399975.CSI",
+                "rows": [[d, v] for d, v in _make_daily_rows(end=date(2025, 5, 21), count=80, latest_pe=15.0)],
+            }), encoding="utf-8")
+            with mock.patch("pe_screener.fetch._bj_now", return_value=datetime(2026, 12, 30, 15, 40, tzinfo=bj)):
+                r_refreshed = fetcher.fetch_one(item_csi, start, end, today=end, threshold=20.0)
+            assert r_refreshed is not None
+            self.assertEqual(calls.count("399975.CSI"), 3)
+            self.assertEqual(r_refreshed["stats"]["latest_date"], "2026-12-30")
+
+    def test_non_numeric_dash_catalog_truncation_danjuan_window_lf_and_atomic_staging(self):
+        from unittest import mock
+        from pe_screener.catalog import fetch_cni_official_catalog
+        from pe_screener.fetch import fetch_danjuan_pe, fetch_jiucaishuo_pe
+
+        # M4-1: 韭圈儿单行 '-' 转为 None，不炸毁整只指数
+        fake_jcs_resp = mock.Mock(status_code=200, headers={"Content-Type": "application/json"})
+        fake_jcs_resp.raise_for_status.return_value = None
+        fake_jcs_resp.json.return_value = {
+            "code": 0,
+            "data": [["日期", "收盘价", "pe", "pb", "roe"],
+                     ["2026-12-30", 3900, "-", 1.3, 0.1],
+                     ["2026-12-31", 3910, 12.5, 1.3, 0.1]],
+        }
+        sess = mock.Mock()
+        sess.post.return_value = fake_jcs_resp
+        rows = fetch_jiucaishuo_pe("000300.SH", date(2026, 1, 1), date(2026, 12, 31), sess, Pacer(0.0))
+        self.assertEqual(rows, [("2026-12-30", None), ("2026-12-31", 12.5)])
+
+        # M4-2: 国证目录 peDynamic='-' 不崩溃，且 total > len(rows) 必须显性报错防止静默截断
+        fake_cni_dash = mock.Mock(status_code=200)
+        fake_cni_dash.raise_for_status.return_value = None
+        fake_cni_dash.json.return_value = {
+            "data": {"total": 1, "rows": [{"indextype": "100", "indexcode": "399006", "indexname": "创业板指", "peDynamic": "-"}]}
+        }
+        sess_cni = mock.Mock()
+        sess_cni.get.return_value = fake_cni_dash
+        cni_items, _ = fetch_cni_official_catalog(sess_cni)
+        self.assertEqual(len(cni_items), 1)
+        self.assertIsNone(cni_items[0]["latest_pe_official"])
+
+        fake_cni_trunc = mock.Mock(status_code=200)
+        fake_cni_trunc.raise_for_status.return_value = None
+        fake_cni_trunc.json.return_value = {
+            "data": {"total": 3200, "rows": [{"indextype": "100", "indexcode": "399006", "indexname": "创业板指", "peDynamic": 25.0}]}
+        }
+        sess_cni.get.return_value = fake_cni_trunc
+        with self.assertRaisesRegex(ValueError, "截断|分页"):
+            fetch_cni_official_catalog(sess_cni)
+
+        # M4-3: 蛋卷 10 年窗口不得写死 day='5y'
+        seen_params = []
+        def fake_dj_get(url, params=None, **kwargs):
+            seen_params.append(dict(params or {}))
+            r = mock.Mock(status_code=200, headers={"Content-Type": "application/json"})
+            r.raise_for_status.return_value = None
+            r.json.return_value = {"data": {"index_eva_pe_growths": []}}
+            return r
+        sess_dj = mock.Mock()
+        sess_dj.get.side_effect = fake_dj_get
+        fetch_danjuan_pe("SH000300", date(2016, 12, 31), date(2026, 12, 31), sess_dj, Pacer(0.0))
+        self.assertIn(seen_params[0]["day"], ("10y", "all"))
+
+        # M7/M8: export_csv 使用 LF、build_snapshot_payload 确定性、run_screen 多文件写失败不破坏 snapshot.json
+        end = date(2026, 12, 30)
+        sample = _make_daily_rows(end=end, count=100, latest_pe=10.5)
+        valid, audit = normalize_pe_series(sample, "000300", date(2021, 12, 30), end, today=end)
+        rec = {
+            "code": "000300", "name": "沪深300", "group": "中证指数", "category": "规模",
+            "official_label": "中证-规模", "official_series": "中证", "tracked": True,
+            "source": "韭圈儿", "freq": "daily", "api_code": "000300.SH",
+            "stats": compute_pe_stats(valid, audit, end=end, freq="daily", threshold=20.0),
+            "series": downsample_series(valid),
+        }
+        p1 = build_snapshot_payload([rec], start=date(2021, 12, 30), end=end)
+        p2 = build_snapshot_payload([rec], start=date(2021, 12, 30), end=end)
+        self.assertEqual(p1["generated_at"], p2["generated_at"])
+        self.assertEqual(p1["generated_at"], p1["summary"]["latest_data_date"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            csv_p = root / "out.csv"
+            export_csv([rec], csv_p)
+            self.assertNotIn(b"\r\n", csv_p.read_bytes())
+
+            snap = root / "snapshot.json"
+            csv_u = root / "under.csv"
+            csv_a = root / "all.csv"
+            snap.write_text('{"old":true}', encoding="utf-8")
+            csv_a.write_text("old-all\n", encoding="utf-8")
+
+            class _NoopLegu:
+                def fetch_pe(self, *_a, **_k):
+                    return []
+
+            fetcher = MultiSourcePEFetcher(
+                interval=0.0, use_cache=False,
+                jcs_fn=lambda *_a, **_k: sample,
+                dj_fn=lambda *_a, **_k: [],
+                csi_fn=lambda *_a, **_k: [],
+                legu_client=_NoopLegu(),  # type: ignore[arg-type]
+            )
+            fake_uni = [{"code": "000300", "name": "沪深300", "group": "中证指数", "category": "规模",
+                         "official_label": "中证-规模", "official_series": "中证",
+                         "api_codes": ["000300.SH"], "danjuan_code": None, "csi_supported": False, "tracked": True}]
+            orig_export = export_csv
+            def flaky_export(items, path):
+                if Path(path).name == "all.csv" or "all.csv" in str(path):
+                    raise OSError("disk full")
+                return orig_export(items, path)
+
+            with mock.patch("pe_screener.fetch.export_csv", side_effect=flaky_export):
+                with self.assertRaises(OSError):
+                    run_screen(
+                        universe_mode="curated", end=end, fetcher=fetcher,
+                        universe_builder=lambda **_kw: (fake_uni, {"synced": False}),
+                        output_snapshot=snap, output_csv_under=csv_u, output_csv_all=csv_a,
+                    )
+            # 写 all.csv 失败时 snapshot.json 必须保持原状，不得产生新 JSON + 旧 CSV 撕裂
+            self.assertEqual(snap.read_text(encoding="utf-8"), '{"old":true}')
+            self.assertEqual(csv_a.read_text(encoding="utf-8"), "old-all\n")
+
+
 
 class RepoSnapshotIntegrityTests(unittest.TestCase):
     def test_committed_snapshot_and_html_build(self):

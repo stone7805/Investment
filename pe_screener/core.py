@@ -185,7 +185,7 @@ def compute_pe_stats(
     latest_date, latest_pe = valid_rows[-1]
 
     le_count = sum(1 for v in values if v <= latest_pe)
-    percentile = (le_count / n) * 100.0
+    percentile = round((le_count / n) * 100.0, 2)
 
     p10 = quantile_linear(sorted_vals, 0.10)
     p20 = quantile_linear(sorted_vals, 0.20)
@@ -205,7 +205,7 @@ def compute_pe_stats(
         "latest_date": latest_date,
         "first_date": first_date,
         "latest_pe": round(latest_pe, 4),
-        "percentile": round(percentile, 2),
+        "percentile": percentile,
         "p10": round(p10, 4),
         "p20": round(p20, 4),
         "p50": round(p50, 4),
@@ -300,7 +300,7 @@ def build_snapshot_payload(
 
     payload: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
-        "generated_at": generated_at or datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M CST"),
+        "generated_at": generated_at or latest_data_date,
         "universe_mode": universe_mode,
         "window": {
             "start": start.isoformat(),
@@ -487,7 +487,7 @@ def export_csv(items: list[dict[str, Any]], path: Path) -> None:
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(CSV_COLUMNS))
+            writer = csv.DictWriter(handle, fieldnames=list(CSV_COLUMNS), lineterminator="\n")
             writer.writeheader()
             for item in items:
                 writer.writerow(item_to_row(item))

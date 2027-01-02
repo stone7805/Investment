@@ -142,6 +142,26 @@ class Pacer:
         self._last = self.clock()
 
 
+def _bj_now() -> datetime:
+    return datetime.now(BJ_TZ)
+
+
+def _parse_optional_pe(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if val == val and abs(val) != float("inf") else None
+    text = str(raw).strip()
+    if not text or text.lower() in ("-", "--", "null", "none", "nan", "n/a"):
+        return None
+    try:
+        val = float(text)
+    except ValueError:
+        return None
+    return val if val == val and abs(val) != float("inf") else None
+
+
 def fetch_jiucaishuo_pe(
     api_code: str,
     start: date,
@@ -188,8 +208,7 @@ def fetch_jiucaishuo_pe(
                 if not isinstance(row, list) or len(row) != len(JCS_HEADER):
                     continue
                 d_str = str(row[0]).strip()
-                raw_pe = row[2]
-                pe_val = None if raw_pe in (None, "", "null", "NaN") else float(raw_pe)
+                pe_val = _parse_optional_pe(row[2])
                 rows.append((d_str, pe_val))
             return rows
         except ChannelLimitedError:
@@ -211,14 +230,21 @@ def fetch_danjuan_pe(
     timeout: int = 20,
     retries: int = 2,
 ) -> list[tuple[str, float | None]]:
-    """从蛋卷基金获取 5 年周频 PE 历史序列。"""
+    """从蛋卷基金获取周频 PE 历史序列（按区间长度自适应 5y / 10y / all）。"""
     url = DJ_URL_TMPL.format(code=dj_code)
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    span_from_today = (max(end, bj_today()) - start).days
+    if span_from_today <= 5 * 366:
+        day_param = "5y"
+    elif span_from_today <= 10 * 366:
+        day_param = "10y"
+    else:
+        day_param = "all"
     last_err: Exception | None = None
     for attempt in range(1, retries + 1):
         pacer.wait()
         try:
-            resp = session.get(url, params={"day": "5y"}, headers=headers, timeout=timeout)
+            resp = session.get(url, params={"day": day_param}, headers=headers, timeout=timeout)
             if resp.status_code in RATE_LIMIT_STATUSES:
                 raise ChannelLimitedError(f"蛋卷基金 HTTP {resp.status_code}，熔断该通道")
             if resp.status_code == 404:
@@ -232,11 +258,10 @@ def fetch_danjuan_pe(
             rows: list[tuple[str, float | None]] = []
             for pt in pts:
                 ts_ms = pt.get("ts")
-                raw_pe = pt.get("pe")
                 if ts_ms is None:
                     continue
                 d_str = datetime.fromtimestamp(float(ts_ms) / 1000.0, tz=BJ_TZ).date().isoformat()
-                pe_val = None if raw_pe is None else float(raw_pe)
+                pe_val = _parse_optional_pe(pt.get("pe"))
                 rows.append((d_str, pe_val))
             return rows
         except ChannelLimitedError:
@@ -290,8 +315,7 @@ def fetch_csindex_pe(
             d_str = td
         else:
             continue
-        raw_pe = item.get("peg")
-        pe_val = None if raw_pe in (None, "", "--") else float(raw_pe)
+        pe_val = _parse_optional_pe(item.get("peg"))
         rows.append((d_str, pe_val))
     return rows
 
@@ -356,8 +380,7 @@ class LeguClient:
                 d_str = datetime.fromtimestamp(float(raw_d) / 1000.0, tz=BJ_TZ).date().isoformat()
             else:
                 d_str = str(raw_d)[:10]
-            raw_pe = it.get("addTtmPe")
-            pe_val = None if raw_pe is None else float(raw_pe)
+            pe_val = _parse_optional_pe(it.get("addTtmPe"))
             rows.append((d_str, pe_val))
         return rows
 
@@ -394,8 +417,9 @@ class MultiSourcePEFetcher:
     def _cache_path(self, item: dict[str, Any], start: date, end: date) -> Path | None:
         if not self.cache_dir:
             return None
+        safe_group = hashlib.md5(str(item.get("group", "")).encode("utf-8")).hexdigest()[:8]
         safe_code = re.sub(r"[^0-9A-Za-z_-]", "_", item["code"])
-        return self.cache_dir / f"{safe_code}_{start.isoformat()}_{end.isoformat()}.json"
+        return self.cache_dir / f"{safe_group}_{safe_code}_{start.isoformat()}_{end.isoformat()}.json"
 
     def _read_cache(self, path: Path | None) -> dict[str, Any] | None:
         if not self.use_cache or path is None or not path.is_file():
@@ -456,6 +480,12 @@ class MultiSourcePEFetcher:
     ) -> dict[str, Any] | None:
         """依次尝试多源抓取并返回标准化记录；优先新鲜有效数据。"""
         code = item["code"]
+        now_bj = _bj_now()
+        is_post_close_today = (
+            end == today
+            and now_bj.date() == today
+            and (now_bj.hour, now_bj.minute) >= (15, 5)
+        )
         cache_path = self._cache_path(item, start, end)
         cached = self._read_cache(cache_path)
         if cached is not None:
@@ -472,16 +502,31 @@ class MultiSourcePEFetcher:
             )
             if eval_res is not None:
                 valid_rows, stats = eval_res
-                return self._build_item_record(
-                    item,
-                    valid_rows=valid_rows,
-                    stats=stats,
-                    source=cached["source"],
-                    freq=cached["freq"],
-                    api_code=cached["api_code"],
+                preclose_stale = (
+                    is_post_close_today
+                    and not cached.get("cached_after_close", False)
+                    and stats["latest_date"] < end.isoformat()
                 )
+                if not stats["is_stale"] and not preclose_stale:
+                    return self._build_item_record(
+                        item,
+                        valid_rows=valid_rows,
+                        stats=stats,
+                        source=cached["source"],
+                        freq=cached["freq"],
+                        api_code=cached["api_code"],
+                    )
 
         best_stale: tuple[list[tuple[str, float]], dict[str, Any], str, str, str] | None = None
+
+        def _cache_payload(source: str, freq: str, api_code: str, raw_rows_src: list[tuple[str, float | None]]) -> dict[str, Any]:
+            return {
+                "source": source,
+                "freq": freq,
+                "api_code": api_code,
+                "cached_after_close": is_post_close_today,
+                "rows": [[d, v] for d, v in raw_rows_src],
+            }
 
         # 通道 1：韭圈儿（日频）
         if "jiucaishuo" not in self.tripped:
@@ -509,12 +554,7 @@ class MultiSourcePEFetcher:
                     continue
                 valid_rows, stats = eval_res
                 if not stats["is_stale"]:
-                    self._write_cache(cache_path, {
-                        "source": "韭圈儿",
-                        "freq": "daily",
-                        "api_code": api_code,
-                        "rows": [[d, v] for d, v in valid_rows],
-                    })
+                    self._write_cache(cache_path, _cache_payload("韭圈儿", "daily", api_code, raw_rows))
                     return self._build_item_record(
                         item, valid_rows=valid_rows, stats=stats,
                         source="韭圈儿", freq="daily", api_code=api_code,
@@ -522,7 +562,7 @@ class MultiSourcePEFetcher:
                 if best_stale is None or stats["latest_date"] > best_stale[1]["latest_date"]:
                     best_stale = (valid_rows, stats, "韭圈儿", "daily", api_code)
 
-        # 通道 2：蛋卷基金（周频 5 年，补齐部分国证/深证指数）
+        # 通道 2：蛋卷基金（周频，补齐部分国证/深证指数）
         dj_code = item.get("danjuan_code")
         if dj_code and "danjuan" not in self.tripped:
             try:
@@ -540,12 +580,7 @@ class MultiSourcePEFetcher:
                 if eval_res is not None:
                     valid_rows, stats = eval_res
                     if not stats["is_stale"]:
-                        self._write_cache(cache_path, {
-                            "source": "蛋卷基金",
-                            "freq": "weekly",
-                            "api_code": dj_code,
-                            "rows": [[d, v] for d, v in valid_rows],
-                        })
+                        self._write_cache(cache_path, _cache_payload("蛋卷基金", "weekly", dj_code, raw_rows))
                         return self._build_item_record(
                             item, valid_rows=valid_rows, stats=stats,
                             source="蛋卷基金", freq="weekly", api_code=dj_code,
@@ -575,12 +610,7 @@ class MultiSourcePEFetcher:
                 if eval_res is not None:
                     valid_rows, stats = eval_res
                     if not stats["is_stale"]:
-                        self._write_cache(cache_path, {
-                            "source": "中证指数官网",
-                            "freq": "daily",
-                            "api_code": code,
-                            "rows": [[d, v] for d, v in valid_rows],
-                        })
+                        self._write_cache(cache_path, _cache_payload("中证指数官网", "daily", code, raw_rows))
                         return self._build_item_record(
                             item, valid_rows=valid_rows, stats=stats,
                             source="中证指数官网", freq="daily", api_code=code,
@@ -611,12 +641,7 @@ class MultiSourcePEFetcher:
                 if eval_res is not None:
                     valid_rows, stats = eval_res
                     if not stats["is_stale"]:
-                        self._write_cache(cache_path, {
-                            "source": "乐咕乐股",
-                            "freq": "weekly",
-                            "api_code": legu_code,
-                            "rows": [[d, v] for d, v in valid_rows],
-                        })
+                        self._write_cache(cache_path, _cache_payload("乐咕乐股", "weekly", legu_code, raw_rows))
                         return self._build_item_record(
                             item, valid_rows=valid_rows, stats=stats,
                             source="乐咕乐股", freq="weekly", api_code=legu_code,
@@ -685,6 +710,9 @@ def run_screen(
     min_success_ratio: float = 0.5,
 ) -> dict[str, Any]:
     """执行全流程指数 5 年 PE 分位筛选并原子输出报表与快照。"""
+    import os
+    import tempfile
+
     today = bj_today()
     ref_end = end or today
     if ref_end > today:
@@ -744,11 +772,12 @@ def run_screen(
         if idx % 20 == 0 or idx == total:
             LOG.info("进度：%d/%d，已获取 %d 只，未覆盖 %d 只", idx, total, len(records), len(failures))
 
-    success_ratio = len(records) / total if total else 0.0
-    if not records or (universe_mode == "curated" and not codes and success_ratio < min_success_ratio):
+    fresh_count = sum(1 for r in records if not r["stats"]["is_stale"])
+    fresh_ratio = fresh_count / total if total else 0.0
+    if not fresh_count or (universe_mode == "curated" and not codes and fresh_ratio < min_success_ratio):
         raise RuntimeError(
-            f"有效获取比例过低（{len(records)}/{total} = {success_ratio:.1%} < {min_success_ratio:.0%}），"
-            "已停止写入以保留既有快照"
+            f"有效获取比例过低（新鲜 {fresh_count}/{total} = {fresh_ratio:.1%} < {min_success_ratio:.0%}，"
+            f"总返回 {len(records)} 只），已停止写入以保留既有快照"
         )
 
     payload = build_snapshot_payload(
@@ -763,22 +792,46 @@ def run_screen(
     )
     check_snapshot(payload)
 
-    if output_snapshot is not None:
-        atomic_write_json(output_snapshot, payload)
-        LOG.info("已写入快照：%s", output_snapshot)
-
+    # 先将所有目标产物写入同目录临时文件，全部生成成功后再批量原子替换，避免多文件半更新状态
+    staged: list[tuple[Path, Path]] = []
     under_items = [it for it in payload["items"] if it["stats"]["under_threshold"]]
+
+    def _stage_path(target: Path) -> Path:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=f".{target.name}-", suffix=".stage", dir=target.parent)
+        os.close(fd)
+        p = Path(tmp)
+        staged.append((p, target))
+        return p
+
+    try:
+        if output_snapshot is not None:
+            atomic_write_json(_stage_path(output_snapshot), payload)
+        if output_csv_under is not None:
+            export_csv(under_items, _stage_path(output_csv_under))
+        if output_csv_all is not None:
+            export_csv(payload["items"], _stage_path(output_csv_all))
+        if output_excel is not None:
+            export_excel(payload, _stage_path(output_excel))
+        if output_markdown is not None:
+            atomic_write_text(_stage_path(output_markdown), render_markdown_report(payload), encoding="utf-8")
+
+        for tmp_path, target in staged:
+            tmp_path.replace(target)
+    finally:
+        for tmp_path, _ in staged:
+            if tmp_path.exists():
+                tmp_path.unlink()
+
+    if output_snapshot is not None:
+        LOG.info("已写入快照：%s", output_snapshot)
     if output_csv_under is not None:
-        export_csv(under_items, output_csv_under)
         LOG.info("已导出低估清单 CSV（%d 只）：%s", len(under_items), output_csv_under)
     if output_csv_all is not None:
-        export_csv(payload["items"], output_csv_all)
         LOG.info("已导出全量指数 CSV（%d 只）：%s", len(payload["items"]), output_csv_all)
     if output_excel is not None:
-        export_excel(payload, output_excel)
         LOG.info("已导出 Excel 报告：%s", output_excel)
     if output_markdown is not None:
-        atomic_write_text(output_markdown, render_markdown_report(payload), encoding="utf-8")
         LOG.info("已导出 Markdown 报告：%s", output_markdown)
 
     return payload

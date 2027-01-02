@@ -108,6 +108,22 @@ def load_curated_universe(path: Path = DEFAULT_UNIVERSE_PATH) -> list[dict[str, 
     return items
 
 
+def _parse_optional_float(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if val == val and abs(val) != float("inf") else None
+    text = str(raw).strip()
+    if not text or text.lower() in ("-", "--", "null", "none", "nan", "n/a"):
+        return None
+    try:
+        val = float(text)
+    except ValueError:
+        return None
+    return val if val == val and abs(val) != float("inf") else None
+
+
 def fetch_csi_official_catalog(
     session: requests.Session | None = None,
     *,
@@ -131,6 +147,9 @@ def fetch_csi_official_catalog(
     rows = body.get("data")
     if not isinstance(rows, list) or not rows:
         raise ValueError("中证官网指数目录返回为空")
+    reported_total = body.get("total")
+    if reported_total is not None and int(reported_total) > len(rows):
+        raise ValueError(f"中证官网指数目录单页截断：返回 {len(rows)} 条 < total {reported_total}，需要分页")
 
     equity = []
     classify_counter: Counter[str] = Counter()
@@ -189,9 +208,13 @@ def fetch_cni_official_catalog(
     )
     resp.raise_for_status()
     body = resp.json()
-    rows = (body.get("data") or {}).get("rows")
+    data_node = body.get("data") or {}
+    rows = data_node.get("rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("国证官网指数目录返回为空")
+    reported_total = data_node.get("total")
+    if reported_total is not None and int(reported_total) > len(rows):
+        raise ValueError(f"国证官网指数目录单页截断：返回 {len(rows)} 条 < total {reported_total}，需要分页")
 
     items: list[dict[str, Any]] = []
     sz_counter: Counter[str] = Counter()
@@ -206,7 +229,7 @@ def fetch_cni_official_catalog(
         name = str(row.get("indexname") or "").strip()
         if not code or not name:
             continue
-        pe_dyn = row.get("peDynamic")
+        pe_dyn = _parse_optional_float(row.get("peDynamic"))
         group, category, official_label = CNI_TYPE_MAP[it]
         is_core = str(row.get("indexsource") or "") == "1"
         if group == "深证系列":
@@ -226,7 +249,7 @@ def fetch_cni_official_catalog(
             "official_series": group,
             "indextype": it,
             "tracked": is_core,
-            "latest_pe_official": None if pe_dyn is None else float(pe_dyn),
+            "latest_pe_official": pe_dyn,
             "api_codes": infer_jcs_codes(code, group),
             "danjuan_code": infer_danjuan_code(code, group),
             "csi_supported": False,
