@@ -31,8 +31,19 @@ def build(source: Path, target: Path, template: Path | None = None) -> None:
     html = html.replace(MARKER, raw)
     if len(html.encode("utf-8")) >= 2_000_000:
         raise ValueError("单页超过 2 MB，请检查数据或按需要处理")
+    import os
+    import tempfile
+
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(html, encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(prefix="relative-page-", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(html)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     LOG.info("生成 %s：八只指数，大小 %d 字节", target, target.stat().st_size)
 
 

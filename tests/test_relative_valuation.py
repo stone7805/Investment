@@ -252,6 +252,59 @@ class RelativeValuationTests(unittest.TestCase):
         pacer.wait()
         self.assertEqual(calls, [10])
 
+    def test_treasury_rejects_empty_page_and_count_mismatch(self):
+        import io
+        from email.message import Message
+
+        class Response:
+            def __init__(self, payload):
+                self.body = io.BytesIO(json.dumps(payload).encode("utf-8"))
+                self.headers = Message()
+                self.headers["Content-Type"] = "application/json"
+            def __enter__(self): return self
+            def __exit__(self, *args): self.body.close()
+            def read(self, n): return self.body.read(n)
+
+        # 空页拦截（page 2 为 []）
+        empty_mid = [
+            Response({"success": True, "result": {"pages": 2, "count": 2, "data": [{"SOLAR_DATE": "2026-11-25", "EMM00166466": 1.59}]}}),
+            Response({"success": True, "result": {"pages": 2, "count": 2, "data": []}}),
+        ]
+        pacer = RequestPacer(8, clock=lambda: 0, sleep=lambda _: None, jitter=lambda *_: 0)
+        with patch("relative_valuation.fetch.urllib.request.urlopen", side_effect=empty_mid):
+            with self.assertRaisesRegex(ValueError, "空数据|缺失|条数"):
+                fetch_treasury(date(2026, 11, 20), date(2026, 11, 28), pacer)
+
+        # count 与实际返回条数不一致拦截
+        short_count = [
+            Response({"success": True, "result": {"pages": 1, "count": 500, "data": [{"SOLAR_DATE": "2026-11-25", "EMM00166466": 1.59}]}}),
+        ]
+        with patch("relative_valuation.fetch.urllib.request.urlopen", side_effect=short_count):
+            with self.assertRaisesRegex(ValueError, "条数|不符"):
+                fetch_treasury(date(2026, 11, 20), date(2026, 11, 28), pacer)
+
+    def test_uses_beijing_today_not_utc_date_today(self):
+        # 模拟 UTC=2026-12-30 18:00 (北京时间周四 2026-12-31 02:00)
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        bj_dt = datetime(2026, 12, 31, 2, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+        fake_utc_today = date(2026, 12, 30)
+
+        class FakeDate(date):
+            @classmethod
+            def today(cls):
+                return fake_utc_today
+
+        s = sample(BENCHMARK_CODE, end=date(2026, 12, 31))
+        t = treasury_sample(pd.bdate_range("2026-08-01", "2026-12-31"))
+        with patch("relative_valuation.core.date", FakeDate), \
+             patch("relative_valuation.core._bj_now", return_value=bj_dt):
+            clean, meta = normalize_index(s, BENCHMARK_CODE, date(2026, 7, 1), date(2026, 12, 31))
+            self.assertEqual(meta["last_raw"], "2026-12-31")
+            y, ymeta = normalize_treasury(t, date(2026, 7, 1), date(2026, 12, 31))
+            self.assertEqual(ymeta["last"], "2026-12-31")
+
 
 if __name__ == "__main__":
     unittest.main()

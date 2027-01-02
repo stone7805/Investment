@@ -5,10 +5,22 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
+
+BJ_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _bj_now() -> datetime:
+    return datetime.now(BJ_TZ)
+
+
+def bj_today() -> date:
+    return _bj_now().date()
+
 
 EXPECTED_CODES = (
     "932000.CSI", "399006.SZ", "000688.SH", "000905.SH",
@@ -44,7 +56,7 @@ def normalize_index(frame: pd.DataFrame, code: str, start: date, end: date) -> t
     d["date"] = pd.to_datetime(d["date"], format="%Y-%m-%d", errors="raise")
     if d["date"].isna().any() or d["date"].duplicated().any():
         raise ValueError(f"{code} 日期缺失或重复")
-    if (d["date"].dt.date > date.today()).any():
+    if (d["date"].dt.date > bj_today()).any():
         raise ValueError(f"{code} 包含未来日期")
     for field in COLUMNS[1:]:
         d[field] = pd.to_numeric(d[field], errors="raise")
@@ -95,7 +107,7 @@ def normalize_treasury(frame: pd.DataFrame, start: date, end: date) -> tuple[pd.
     d["date"] = pd.to_datetime(d["date"], errors="raise")
     if d["date"].isna().any() or d["date"].duplicated().any() or (d["date"] != d["date"].dt.normalize()).any():
         raise ValueError("10年期国债收益率日期缺失、重复或含时间")
-    if (d["date"].dt.date > date.today()).any():
+    if (d["date"].dt.date > bj_today()).any():
         raise ValueError("10年期国债收益率含未来日期")
     # 原接口在休市日也返回日期，收益率字段为 null；先校验全部原始记录，再显式排除这些空值。
     d["cn_10y"] = pd.to_numeric(d["cn_10y"], errors="raise")

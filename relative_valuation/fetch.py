@@ -19,10 +19,10 @@ from pathlib import Path
 import pandas as pd
 
 try:
-    from .core import (BENCHMARK_CODE, EXPECTED_CODES, build_snapshot,
+    from .core import (BENCHMARK_CODE, EXPECTED_CODES, bj_today, build_snapshot,
                        check_snapshot, load_config, normalize_index, with_erp)
 except ImportError:
-    from core import (BENCHMARK_CODE, EXPECTED_CODES, build_snapshot,
+    from core import (BENCHMARK_CODE, EXPECTED_CODES, bj_today, build_snapshot,
                       check_snapshot, load_config, normalize_index, with_erp)
 
 LOG = logging.getLogger("relative-valuation-fetch")
@@ -105,7 +105,7 @@ def fetch_index(code: str, start: date, end: date, pacer: RequestPacer,
 def fetch_treasury(start: date, end: date, pacer: RequestPacer, *, timeout: int = 30,
                    retries: int = 3) -> pd.DataFrame:
     """东方财富中国10年国债收益率，分页串行；拒绝/限流立即停止。"""
-    records, page, pages = [], 1, None
+    records, page, pages, expected_count = [], 1, None, None
     while pages is None or page <= pages:
         params = {"reportName": "RPTA_WEB_TREASURYYIELD", "columns": "ALL",
                   "filter": f"(SOLAR_DATE>='{start}')(SOLAR_DATE<='{end}')",
@@ -127,10 +127,18 @@ def fetch_treasury(start: date, end: date, pacer: RequestPacer, *, timeout: int 
                 if not isinstance(payload, dict) or not payload.get("success"):
                     raise RequestLimited("国债收益率接口返回错误或访问受限，停止更新")
                 result = payload.get("result") or {}
-                rows = result.get("data") or []
+                rows = result.get("data")
                 total = int(result.get("pages") or 0)
                 if not isinstance(rows, list) or total < 1 or (pages is not None and total != pages):
                     raise ValueError("国债收益率分页信息或字段异常")
+                if not rows:
+                    raise ValueError(f"国债收益率第 {page}/{total} 页返回空数据")
+                raw_count = result.get("count")
+                if raw_count is not None:
+                    cnt = int(raw_count)
+                    if expected_count is not None and cnt != expected_count:
+                        raise ValueError(f"国债收益率分页总条数变化：{expected_count} -> {cnt}")
+                    expected_count = cnt
                 if any(not isinstance(row, dict) or "SOLAR_DATE" not in row or "EMM00166466" not in row for row in rows):
                     raise ValueError("国债收益率字段已变更")
                 pages = total
@@ -150,6 +158,8 @@ def fetch_treasury(start: date, end: date, pacer: RequestPacer, *, timeout: int 
         page += 1
     if not records:
         raise ValueError("五年窗口内国债收益率无数据")
+    if expected_count is not None and len(records) != expected_count:
+        raise ValueError(f"国债收益率总条数不符：预期 {expected_count}，实际 {len(records)}")
     frame = pd.DataFrame(records)
     return frame.rename(columns={"SOLAR_DATE": "date", "EMM00166466": "cn_10y"})[["date", "cn_10y"]]
 
@@ -173,8 +183,9 @@ def fetch_and_save(config_path: Path, output: Path, *, end: date | None = None,
                    fetcher=fetch_index, pacer: RequestPacer | None = None,
                    yield_fetcher=fetch_treasury, yield_seed: Path | None = None) -> dict:
     config = load_config(config_path)
-    end = end or date.today()
-    if end > date.today():
+    today = bj_today()
+    end = end or today
+    if end > today:
         raise ValueError("截止日不能在未来")
     start = (pd.Timestamp(end) - pd.DateOffset(years=5)).date()
     pacer = pacer or RequestPacer()
