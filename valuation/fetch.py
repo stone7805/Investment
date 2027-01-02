@@ -3,18 +3,26 @@
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import tempfile
 import time
 import urllib.error
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 LOG = logging.getLogger("valuation")
 REQUIRED = ["日期", "指数代码", "指数中文简称", "滚动市盈率"]
+BJ_TZ = ZoneInfo("Asia/Shanghai")
+MAX_STALE_DAYS = 14
+
+
+def bj_today() -> date:
+    return datetime.now(BJ_TZ).date()
 
 
 def load_config(path: Path):
@@ -34,7 +42,7 @@ def load_config(path: Path):
     return items
 
 
-def normalize(frame: pd.DataFrame, code: str, start: date, end: date):
+def normalize(frame: pd.DataFrame, code: str, start: date, end: date, *, max_stale_days: int = MAX_STALE_DAYS):
     missing = set(REQUIRED) - set(frame.columns)
     if missing:
         raise ValueError(f"指数 {code} 缺少列 {sorted(missing)}；接口列：{list(frame.columns)}")
@@ -42,16 +50,30 @@ def normalize(frame: pd.DataFrame, code: str, start: date, end: date):
         raise ValueError(f"指数 {code} 无数据")
     raw = frame[REQUIRED].copy()
     raw["日期"] = pd.to_datetime(raw["日期"], errors="raise")
+    if raw["日期"].isna().any():
+        raise ValueError(f"指数 {code} 存在空日期")
+    if (raw["日期"].dt.date > bj_today()).any():
+        raise ValueError(f"指数 {code} 包含未来日期")
     raw["指数代码"] = raw["指数代码"].astype(str).str.replace(r"\.0$", "", regex=True)
     if not raw["指数代码"].eq(code).all():
         raise ValueError(f"指数 {code} 接口返回了不同代码")
     if raw["日期"].duplicated().any():
         raise ValueError(f"指数 {code} 存在重复日期")
     pe = pd.to_numeric(raw["滚动市盈率"], errors="raise")
+    non_null_pe = pe.dropna()
+    if not non_null_pe.empty and not non_null_pe.map(math.isfinite).all():
+        raise ValueError(f"指数 {code} 滚动市盈率包含非有限数")
+    # 非正 PE（亏损/零值）不作为有效估值参与分位，显性置空
+    pe = pe.where(pe > 0, float("nan"))
     raw["滚动市盈率"] = pe
     raw = raw.loc[raw["日期"].dt.date.between(start, end)].sort_values("日期")
-    if raw.empty or not raw["滚动市盈率"].notna().any():
-        raise ValueError(f"指数 {code} 日期范围内无有效 PE")
+    valid = raw.loc[raw["滚动市盈率"].notna()]
+    if raw.empty or valid.empty:
+        raise ValueError(f"指数 {code} 日期范围内无有效正值 PE")
+    latest_valid_day = valid["日期"].iloc[-1].date()
+    lag_days = (end - latest_valid_day).days
+    if lag_days > max_stale_days:
+        raise ValueError(f"指数 {code} 最新有效 PE 日期 {latest_valid_day} 滞后 {lag_days} 天（超过 {max_stale_days} 天过期门禁）")
     return raw
 
 
@@ -62,7 +84,8 @@ def fetch_all(config: Path, output: Path, years: int = 5, end: date | None = Non
         if fetcher is None:
             fetcher = getattr(ak, "stock_zh_index_hist_csindex")
     from dateutil.relativedelta import relativedelta
-    end = end or date.today()
+    today = bj_today()
+    end = end or today
     start = end - relativedelta(years=years)
     items = load_config(config)
     result = {}
@@ -102,12 +125,13 @@ def fetch_all(config: Path, output: Path, years: int = 5, end: date | None = Non
         # 指数接口按清单串行，每个代码之间留出明显间隔。
         if item is not items[-1]:
             time.sleep(8)
-    payload = {"generated_at": date.today().isoformat(), "start": start.isoformat(), "end": end.isoformat(), "indexes": result}
+    payload = {"generated_at": today.isoformat(), "start": start.isoformat(), "end": end.isoformat(), "indexes": result}
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix="valuation-", suffix=".json", dir=output.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        os.chmod(temp, 0o644)
         Path(temp).replace(output)
     finally:
         if Path(temp).exists():
