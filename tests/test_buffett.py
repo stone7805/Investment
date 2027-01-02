@@ -92,6 +92,41 @@ class BuffettTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "buffett.html"):
                 build_portal(ROOT / "portal_template.html", dest)
 
+    def test_buffett_rejects_truncated_short_series_for_10y_publish(self):
+        from unittest import mock
+        import buffett.build as bbuild
+        import buffett.fetch as bfetch
+
+        # M6: 30 个交易日（约 1.5 个月）截断序列在 10 年发布门禁下必须被拒绝
+        short_raw = sample(count=30)
+        with self.assertRaisesRegex(ValueError, "不足|跨度"):
+            normalize(short_raw, years=10, today=date(2026, 12, 5), min_publish_rows=1800)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_json = root / "buffett.json"
+            out_csv = root / "buffett.csv"
+            out_html = root / "buffett.html"
+            # 通过 fetch.main() 走默认生产 10 年门禁：30 天截断数据必须返回 1 且不落盘
+            with mock.patch("sys.argv", ["fetch.py", "--years", "10", "--output", str(out_json), "--csv", str(out_csv)]), \
+                 mock.patch.object(bfetch, "fetch_and_save", wraps=bfetch.fetch_and_save):
+                # 注入 akshare 假数据
+                fake_ak = mock.Mock()
+                fake_ak.stock_buffett_index_lg.return_value = short_raw
+                with mock.patch.dict("sys.modules", {"akshare": fake_ak}):
+                    rc = bfetch.main()
+            self.assertEqual(rc, 1)
+            self.assertFalse(out_json.exists())
+
+            # build.main() 面对仅 30 条却标称 years=10 的 JSON 同样必须拒绝
+            sub, st = normalize(short_raw, years=10, today=date(2026, 12, 5))
+            payload = bfetch.prepare_payload(sub, st)
+            out_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            with mock.patch("sys.argv", ["build.py", "--input", str(out_json), "--output", str(out_html)]):
+                rc_build = bbuild.main()
+            self.assertEqual(rc_build, 1)
+            self.assertFalse(out_html.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,13 +18,14 @@ LOG = logging.getLogger("buffett-build")
 MARKER = "/*__BUFFETT_DATA__*/{}"
 
 
-def check_payload(payload: dict) -> None:
+def check_payload(payload: dict, *, min_rows: int = 30) -> None:
     if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
         raise ValueError("巴菲特指标 JSON 格式不正确")
     rows = payload["rows"]
     stats = payload.get("stats")
-    if len(rows) < 30 or not isinstance(stats, dict):
-        raise ValueError("巴菲特指标样本不足或缺少统计结果")
+    required = max(30, int(min_rows))
+    if len(rows) < required or not isinstance(stats, dict):
+        raise ValueError(f"巴菲特指标样本不足（实际 {len(rows)} < 要求 {required}）或缺少统计结果")
     dates = [date.fromisoformat(r["date"]) for r in rows]
     if dates != sorted(set(dates)):
         raise ValueError("交易日期不是严格递增且唯一")
@@ -74,9 +75,9 @@ def check_payload(payload: dict) -> None:
         raise ValueError("最新十年百分位或有效样本数与明细不一致")
 
 
-def build(source: Path, target: Path, template: Path | None = None) -> None:
+def build(source: Path, target: Path, template: Path | None = None, *, min_rows: int = 30) -> None:
     payload = json.loads(source.read_text(encoding="utf-8"))
-    check_payload(payload)
+    check_payload(payload, min_rows=min_rows)
     template = template or Path(__file__).resolve().parent / "template.html"
     html = template.read_text(encoding="utf-8")
     if html.count(MARKER) != 1:
@@ -87,6 +88,7 @@ def build(source: Path, target: Path, template: Path | None = None) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(html.replace(MARKER, inline))
+        os.chmod(temporary, 0o644)
         os.replace(temporary, target)
     finally:
         if os.path.exists(temporary):
@@ -98,10 +100,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="生成巴菲特指标网页")
     parser.add_argument("--input", type=Path, default=Path("data/buffett.json"))
     parser.add_argument("--output", type=Path, default=Path("docs/buffett.html"))
+    parser.add_argument("--min-samples", type=int, default=None, help="最低有效样本数，默认 years * 180")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=[logging.StreamHandler(), logging.FileHandler("run.log", encoding="utf-8")])
     try:
-        build(args.input, args.output)
+        raw_payload = json.loads(args.input.read_text(encoding="utf-8"))
+        years = int(raw_payload.get("years", 10)) if isinstance(raw_payload, dict) else 10
+        min_rows = args.min_samples if args.min_samples is not None else max(30, years * 180)
+        build(args.input, args.output, min_rows=min_rows)
         return 0
     except Exception:
         LOG.exception("巴菲特指标页面生成失败")

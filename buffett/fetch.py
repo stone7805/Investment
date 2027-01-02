@@ -24,7 +24,13 @@ SOURCE = "AKShare / 乐咕乐股 stock_buffett_index_lg"
 MIN_WINDOW = 30
 
 
-def normalize(raw: pd.DataFrame, *, years: int = 10, today: date | None = None) -> tuple[pd.DataFrame, dict]:
+def normalize(
+    raw: pd.DataFrame,
+    *,
+    years: int = 10,
+    today: date | None = None,
+    min_publish_rows: int | None = None,
+) -> tuple[pd.DataFrame, dict]:
     """要求数值完整；同日期完全相同的源记录只计一次，冲突即报错。"""
     if not 1 <= years <= 20:
         raise ValueError("--years 必须在 1 至 20 年之间")
@@ -78,8 +84,9 @@ def normalize(raw: pd.DataFrame, *, years: int = 10, today: date | None = None) 
     frame["window_count"] = sizes
     last_day = frame["date"].iloc[-1].date()
     subset = frame.loc[frame["date"].dt.date >= last_day - relativedelta(years=years)].copy()
-    if len(subset) < MIN_WINDOW or pd.isna(subset["pctile_10y"].iloc[-1]):
-        raise ValueError("近十年有效记录不足，不能计算百分位")
+    required_rows = MIN_WINDOW if min_publish_rows is None else max(MIN_WINDOW, int(min_publish_rows))
+    if len(subset) < required_rows or pd.isna(subset["pctile_10y"].iloc[-1]):
+        raise ValueError(f"近 {years} 年有效记录不足（实际 {len(subset)} 条 < 要求 {required_rows} 条），不能发布")
     ratio = subset["buffett"]
     # 十年有效样本不得由长期滞后数据冒充；休市连续数日仍允许展示其原数据日。
     if (today - last_day).days > 14:
@@ -119,19 +126,27 @@ def atomic_text(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
             stream.write(text)
+        os.chmod(temporary, 0o644)
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
 
 
-def fetch_and_save(output: Path, csv_path: Path, years: int = 10, fetcher=None, today: date | None = None):
+def fetch_and_save(
+    output: Path,
+    csv_path: Path,
+    years: int = 10,
+    fetcher=None,
+    today: date | None = None,
+    min_publish_rows: int | None = None,
+):
     if fetcher is None:
         import akshare as ak
         fetcher = ak.stock_buffett_index_lg
     LOG.info("开始一次性获取全历史数据（不分页、不并发）：%s", SOURCE)
     raw = fetcher()  # 接口限制或网络异常直接失败，不更换代理、身份或请求通道。
-    subset, stats = normalize(raw, years=years, today=today)
+    subset, stats = normalize(raw, years=years, today=today, min_publish_rows=min_publish_rows)
     payload = prepare_payload(subset, stats)
     payload["years"] = years
     csv_frame = pd.DataFrame(payload["rows"])
@@ -146,12 +161,14 @@ def fetch_and_save(output: Path, csv_path: Path, years: int = 10, fetcher=None, 
 def main() -> int:
     parser = argparse.ArgumentParser(description="更新 A 股巴菲特指标，生成数据 JSON 和 CSV")
     parser.add_argument("--years", type=int, default=10)
+    parser.add_argument("--min-samples", type=int, default=None, help="最低有效发布样本数，默认 years * 180")
     parser.add_argument("--output", type=Path, default=Path("data/buffett.json"))
     parser.add_argument("--csv", type=Path, default=Path("data/buffett_indicator_data.csv"))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=[logging.StreamHandler(), logging.FileHandler("run.log", encoding="utf-8")])
+    min_rows = args.min_samples if args.min_samples is not None else max(MIN_WINDOW, args.years * 180)
     try:
-        fetch_and_save(args.output, args.csv, args.years)
+        fetch_and_save(args.output, args.csv, args.years, min_publish_rows=min_rows)
         return 0
     except Exception:
         LOG.exception("巴菲特指标更新失败；禁止用空值或旧数据冒充新数据")
