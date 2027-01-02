@@ -114,6 +114,41 @@ class WeeklyRiskTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'日期不一致'):
                 prepare(seed,f,assets_fetcher=self.etf,today=TODAY,history_path=history)
 
+    def test_pending_files_cleaned_on_publish_failure(self):
+        from unittest import mock
+        import risk_indicator.weekly_update as wu
+
+        with tempfile.TemporaryDirectory() as folder:
+            d = Path(folder)
+            seed, history = self.fixed_seed(folder)
+            page = d / 'risk.html'
+            page.write_text('old-html', encoding='utf-8')
+            market_csv = d / 'market.csv'
+            self.market_file(market_csv, [
+                '20261216,60749831577511.36,48450770003200,21660012642223.33\n',
+                '20261217,62000000000000,49000000000000,24000000000000\n',
+            ])
+            orig_replace = Path.replace
+            calls = {'n': 0}
+
+            def flaky_replace(self_p, target):
+                calls['n'] += 1
+                if calls['n'] == 2:
+                    raise OSError('simulated replace crash')
+                return orig_replace(self_p, target)
+
+            with mock.patch.object(wu, 'SEED', seed), \
+                 mock.patch.object(wu, 'MARKET_HISTORY', history), \
+                 mock.patch.object(wu, 'PAGE', page), \
+                 mock.patch.object(wu, 'check_repository'), \
+                 mock.patch.object(wu, 'prepare', return_value=(b'csv', b'html', b'mkt', 1, (), {'end': '2026-12-17'})), \
+                 mock.patch.object(Path, 'replace', flaky_replace):
+                with self.assertRaises(OSError):
+                    wu.run(market_csv, publish=True, upload=False)
+            # 异常后不得遗留 .pending 文件锁死后续重跑
+            leftovers = list(d.glob('*.pending.*'))
+            self.assertEqual(leftovers, [])
+
 
 if __name__ == '__main__':
     unittest.main()

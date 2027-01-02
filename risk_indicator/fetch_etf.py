@@ -96,8 +96,10 @@ def fetch_shares_sse(session: requests.Session, dates: list[str], pause: float) 
             raise ValueError(f"上交所 {d} 报表包含重复证券代码")
         for code in CODES[:3]:
             item = by_code.get(code)
-            if item is None or date_text(item.get("STAT_DATE")) != d:
-                raise ValueError(f"上交所 {d} {code} 清算份额缺失或日期不符")
+            if item is None:
+                raise ValueError(f"上交所 {d} {code} 清算份额缺失")
+            if date_text(item.get("STAT_DATE")) != d:
+                raise ValueError(f"上交所 {d} {code} 清算份额日期不符（返回 {item.get('STAT_DATE')}）")
             result[(d, code)] = positive(item.get("TOT_VOL"), f"{d} {code} 万份") * 10_000
         LOG.info("上交所份额进度 %d/%d：%s", i, len(dates), d)
         time.sleep(pause)
@@ -139,10 +141,10 @@ def fetch_shares_szse(start: str, end: str, session: requests.Session | None = N
                                        end_date=end.replace("-", ""), symbol="ETF")
     raw = raw.dropna(how="all")
     if raw.empty:
-        raise ValueError("深交所基金规模报表为空或字段变更")
+        raise ValueError("深交所基金规模报表为空")
     raw = raw.rename(columns={"基金规模(份)": "基金份额"})
     if not {"日期", "基金代码", "基金份额"}.issubset(raw.columns):
-        raise ValueError("深交所基金规模报表为空或字段变更")
+        raise ValueError(f"深交所基金规模报表字段变更：{list(raw.columns)}")
     code_series = pd.to_numeric(raw["基金代码"], errors="coerce")
     raw = raw[code_series.notna()].copy()
     raw["基金代码"] = code_series[code_series.notna()].astype(int).astype(str).str.zfill(6)

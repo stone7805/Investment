@@ -86,6 +86,9 @@ def load_snapshot(source: Path) -> dict:
 
 
 def build(source: Path, target: Path, template: Path | None = None) -> dict:
+    import os
+    import tempfile
+
     payload = load_snapshot(source)
     html = (template or ROOT / "template.html").read_text(encoding="utf-8")
     if html.count(MARKER) != 1:
@@ -93,9 +96,17 @@ def build(source: Path, target: Path, template: Path | None = None) -> dict:
     embedded = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     embedded = (embedded.replace("<", "\\u003c").replace(">", "\\u003e")
                 .replace("&", "\\u0026").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
-    html = html.replace(MARKER, embedded)
+    rendered = html.replace(MARKER, embedded)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(html, encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(prefix="risk-page-", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(rendered)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     LOG.info("已输出 %s（%d 字节；输入 SHA256=%s）", target, target.stat().st_size, payload["source_sha256"])
     return payload
 

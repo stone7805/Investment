@@ -366,6 +366,118 @@ class AutoRiskTests(unittest.TestCase):
         self.assertEqual(kwargs["params"]["txtDm"], "159919")
         self.assertEqual(kwargs["params"]["CATALOGID"], "scsj_fund_jjgm")
 
+    def test_phase_a_skips_already_captured_auto_cap_date(self):
+        from risk_indicator.auto_update import capture_today_float_cap
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            snap, hist, auto, _ = self._make_baseline_fixture(folder)
+            upsert_auto_cap(auto, {
+                "date": "2026-12-17",
+                "float_mv": "48600000000000.00",
+                "constituent_count": "300",
+                "cons_date": "2026-12-17",
+                "index_float_mv_yi": "486000.00",
+                "source": "csindex_cons+tencent",
+            }, skip_dates=set())
+
+            idx_fields = _make_quote("000300", "沪深300", "3992.54", "3990.00", "10000", "20261217161409", "486000.00", "")
+            idx_text = f'v_sh000300="{"~".join(idx_fields)}";'
+            fake_resp = mock.Mock(content=idx_text.encode("gbk"))
+            fake_resp.raise_for_status.return_value = None
+            sess = mock.Mock()
+            sess.get.return_value = fake_resp
+
+            # 次日 09:17 重跑时，sh000300 仍显示 2026-12-17，不应覆盖 auto_float_cap.csv
+            status = capture_today_float_cap(
+                snapshot_path=snap,
+                history_path=hist,
+                auto_cap_path=auto,
+                session=sess,
+                now=datetime(2026, 12, 18, 9, 17, tzinfo=BJ),
+            )
+            self.assertEqual(status, "skipped_existing")
+            self.assertEqual(sess.get.call_count, 1)  # 仅查指数行情即跳过，不再拉成分股
+
+    def test_phase_b_raises_on_szse_schema_change_and_sse_date_mismatch(self):
+        from risk_indicator.fetch_etf import fetch_shares_sse
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            snap, hist, auto, html = self._make_baseline_fixture(folder)
+            upsert_auto_cap(auto, {
+                "date": "2026-12-17",
+                "float_mv": "48600000000000.00",
+                "constituent_count": "300",
+                "cons_date": "2026-12-17",
+                "index_float_mv_yi": "486000.00",
+                "source": "csindex_cons+tencent",
+            }, skip_dates=set())
+
+            # 深交所字段改版（列名变化）：必须抛错，不得当成 waiting_szse
+            bad_df = pd.DataFrame({"wrong_col": [1]})
+            buf = io.BytesIO()
+            bad_df.to_excel(buf, index=False, engine="openpyxl")
+            fake_resp = mock.Mock(content=buf.getvalue())
+            fake_resp.raise_for_status.return_value = None
+            fake_sess = mock.Mock()
+            fake_sess.get.return_value = fake_resp
+            with self.assertRaises(ValueError):
+                synthesize_ready_rows(
+                    snap, html, history_path=hist, auto_cap_path=auto,
+                    session=fake_sess,
+                    index_fetcher=lambda s, a, b: [("2026-12-17", 3992.54)],
+                    szse_fetcher=fetch_shares_szse,
+                    nav_fetcher=lambda s, code, a, b, p: {"2026-12-17": 4.0},
+                    sse_fetcher=lambda s, dates, p: {},
+                )
+
+            # 上交所日期错位（STAT_DATE != d）：必须抛错，不得当成 waiting_etf_data
+            bad_sse_resp = mock.Mock()
+            bad_sse_resp.raise_for_status.return_value = None
+            bad_sse_resp.json.return_value = {
+                "result": [
+                    {"SEC_CODE": "510300", "STAT_DATE": "2026-12-16", "TOT_VOL": "5000000"},
+                    {"SEC_CODE": "510310", "STAT_DATE": "2026-12-16", "TOT_VOL": "3000000"},
+                    {"SEC_CODE": "510330", "STAT_DATE": "2026-12-16", "TOT_VOL": "2500000"},
+                ],
+                "pageHelp": {"total": 3},
+            }
+            fake_sse_sess = mock.Mock()
+            fake_sse_sess.get.return_value = bad_sse_resp
+            with self.assertRaises(ValueError):
+                synthesize_ready_rows(
+                    snap, html, history_path=hist, auto_cap_path=auto,
+                    session=fake_sse_sess,
+                    index_fetcher=lambda s, a, b: [("2026-12-17", 3992.54)],
+                    szse_fetcher=lambda a, b, session=None: {("2026-12-17", "159919"): 2.0e10},
+                    nav_fetcher=lambda s, code, a, b, p: {"2026-12-17": 4.0},
+                    sse_fetcher=fetch_shares_sse,
+                )
+
+    def test_compute_float_cap_rejects_negative_price_and_negative_shares(self):
+        constituents = _make_constituents(300)
+        quotes = {
+            sym: _make_quote(code, f"S{i}", "10.00", "9.90", "1000", "20261228161400", "100.00", "1000000000")
+            for i, (sym, code) in enumerate(constituents)
+        }
+        idx_q = _make_quote("000300", "沪深300", "3910.00", "3902.84", "10000", "20261228161409", "30000.00", "")
+        after_close = datetime(2026, 12, 28, 15, 37, tzinfo=BJ)
+
+        # 负收盘价必须拒绝，不得误作停牌
+        q_neg_price = dict(quotes)
+        sym0, code0 = constituents[0]
+        q_neg_price[sym0] = _make_quote(code0, "S0", "-99.50", "10.00", "888", "CORRUPT", "100.00", "1000000000")
+        with self.assertRaises(ValueError):
+            compute_float_cap("2026-12-28", constituents, q_neg_price, idx_q, now=after_close)
+
+        # 负流通股本必须拒绝，不得静默回退
+        q_neg_shares = dict(quotes)
+        q_neg_shares[sym0] = _make_quote(code0, "S0", "10.00", "9.90", "1000", "20261228161400", "100.00", "-500000000")
+        with self.assertRaises(ValueError):
+            compute_float_cap("2026-12-28", constituents, q_neg_shares, idx_q, now=after_close)
+
+
 
 if __name__ == "__main__":
     unittest.main()

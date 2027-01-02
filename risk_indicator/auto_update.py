@@ -265,6 +265,8 @@ def compute_float_cap(
         vol_text = parts[6].strip()
         is_zero_vol = vol_text == "" or _to_decimal(vol_text, f"{sym} 成交量") == 0
         ts = parts[30].strip()
+        if price < 0:
+            raise ValueError(f"{sym} 收盘价为负：{price}")
         if price > 0:
             if len(ts) < 12 or not ts[:12].isdigit():
                 raise ValueError(f"{sym} 行情时间戳无效：{ts!r}")
@@ -273,6 +275,8 @@ def compute_float_cap(
                 raise ValueError(f"{sym} 行情时间戳未对齐收盘（预期 {q_date_raw} >=1500）：{ts}")
             eff_price = price
         else:
+            if not is_zero_vol:
+                raise ValueError(f"{sym} 收盘价为 0 但成交量非零：{vol_text!r}")
             if prev_close <= 0:
                 raise ValueError(f"{sym} 停牌且昨收价无效：{prev_close}")
             eff_price = prev_close
@@ -280,6 +284,8 @@ def compute_float_cap(
         used_shares = False
         if len(parts) > 72 and parts[72].strip():
             float_shares = _to_decimal(parts[72], f"{sym} 流通股本")
+            if float_shares < 0:
+                raise ValueError(f"{sym} 流通股本为负：{float_shares}")
             if float_shares > 0:
                 mv = eff_price * float_shares
                 used_shares = True
@@ -343,6 +349,7 @@ def _atomic_write_text(target: Path, text: str, *, encoding: str = "utf-8") -> N
     try:
         with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
             fh.write(text)
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, target)
     finally:
         if tmp_path.exists():
@@ -431,9 +438,10 @@ def capture_today_float_cap(
 
     snap_dates = {r["date"].strip() for r in _read_snapshot_rows(snapshot_path)}
     hist_dates = set(_read_market_float_caps(history_path))
-    skip_dates = snap_dates | hist_dates
+    auto_dates = set(read_auto_caps(auto_cap_path))
+    skip_dates = snap_dates | hist_dates | auto_dates
     if q_date in skip_dates:
-        LOG.info("%s 已存在于快照或同花顺历史中，跳过抓取成分股", q_date)
+        LOG.info("%s 已存在于快照、同花顺历史或自动分母表中，跳过抓取成分股", q_date)
         return "skipped_existing"
 
     cons_resp = _http_get_with_retry(
@@ -516,7 +524,8 @@ def synthesize_ready_rows(
     try:
         szse_shares = szse_fetcher(index_dates[0], index_dates[-1], session=req_session)
     except ValueError as exc:
-        if "为空" in str(exc):
+        msg = str(exc)
+        if "为空" in msg and "字段变更" not in msg:
             LOG.info("深交所 159919 份额尚未公布（%s），等待下次更新", exc)
             return 0, "waiting_szse"
         raise
@@ -537,7 +546,8 @@ def synthesize_ready_rows(
         try:
             sse_day = sse_fetcher(req_session, [d], pause)
         except ValueError as exc:
-            if "为空" in str(exc) or "缺失" in str(exc):
+            msg = str(exc)
+            if ("为空" in msg or "缺失" in msg) and "日期不符" not in msg:
                 LOG.info("等待 %s 上交所 ETF 份额公布（%s）", d, exc)
                 break
             raise
@@ -582,11 +592,16 @@ def synthesize_ready_rows(
         csv_bytes = temp_csv.read_bytes()
         html_bytes = temp_html.read_bytes()
 
-    csv_tmp = snapshot_path.with_name(snapshot_path.name + ".auto.tmp")
-    html_tmp = html_path.with_name(html_path.name + ".auto.tmp")
+    csv_fd, csv_tmp_name = tempfile.mkstemp(prefix=".ratio_snapshot-", suffix=".tmp", dir=str(snapshot_path.parent))
+    html_fd, html_tmp_name = tempfile.mkstemp(prefix=".risk-", suffix=".tmp", dir=str(html_path.parent))
+    csv_tmp, html_tmp = Path(csv_tmp_name), Path(html_tmp_name)
     try:
-        csv_tmp.write_bytes(csv_bytes)
-        html_tmp.write_bytes(html_bytes)
+        with os.fdopen(csv_fd, "wb") as f_csv:
+            f_csv.write(csv_bytes)
+        with os.fdopen(html_fd, "wb") as f_html:
+            f_html.write(html_bytes)
+        os.chmod(csv_tmp, 0o644)
+        os.chmod(html_tmp, 0o644)
         os.replace(csv_tmp, snapshot_path)
         os.replace(html_tmp, html_path)
     finally:
@@ -624,9 +639,9 @@ def run(
                 now=bj_now,
             )
             LOG.info("阶段 A（分母快照）结果：%s", cap_status)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             had_error = True
-            LOG.warning("阶段 A（分母快照）失败：%s", exc)
+            LOG.exception("阶段 A（分母快照）失败")
 
     if not skip_synthesize:
         try:
@@ -639,9 +654,9 @@ def run(
                 now=bj_now,
             )
             LOG.info("阶段 B（ETF 合成）结果：%s（新增 %d 日）", synth_status, added)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             had_error = True
-            LOG.warning("阶段 B（ETF 合成）失败：%s", exc)
+            LOG.exception("阶段 B（ETF 合成）失败")
 
     if had_error and in_ci:
         LOG.error("CI 环境：风险指标自动更新存在失败阶段，返回非零退出码")

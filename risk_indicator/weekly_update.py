@@ -317,12 +317,17 @@ def run(market_csv: Path, *, publish: bool = True, upload: bool = False,
     html_pending = PAGE.with_name('risk.pending.html')
     if csv_pending.exists() or market_pending.exists() or html_pending.exists():
         raise RuntimeError('发现上次未完成的待发布文件，请先检查；脚本不会覆盖')
-    csv_pending.write_bytes(csv_body)
-    market_pending.write_bytes(market_body)
-    html_pending.write_bytes(html_body)
-    csv_pending.replace(SEED)
-    market_pending.replace(MARKET_HISTORY)
-    html_pending.replace(PAGE)
+    try:
+        csv_pending.write_bytes(csv_body)
+        market_pending.write_bytes(market_body)
+        html_pending.write_bytes(html_body)
+        csv_pending.replace(SEED)
+        market_pending.replace(MARKET_HISTORY)
+        html_pending.replace(PAGE)
+    finally:
+        for pending in (csv_pending, market_pending, html_pending):
+            if pending.exists():
+                pending.unlink()
     if not upload:
         LOG.info('已更新本机文件：新增%d日，修订%s，截至%s；未提交/推送。',
                  added, list(revised_dates), payload['end'])
@@ -350,8 +355,8 @@ def main() -> int:
                      confirmed_dates=confirmed)
         LOG.info('结果：%s', result)
         return 0
-    except Exception as exc:
-        LOG.error('更新未完成：%s', exc)
+    except Exception:
+        LOG.exception('更新未完成')
         return 1
 
 
