@@ -19,20 +19,29 @@ COLUMNS = [
 
 
 def build(input_path: Path, output_path: Path) -> None:
+    import os
+    import tempfile
+
     frame = pd.read_excel(input_path, sheet_name="合并分析")
     missing = set(COLUMNS) - set(frame.columns)
     if missing:
         raise ValueError(f"Excel 缺少字段：{sorted(missing)}")
     # 构建网页时再核对一次，防止错误的 Excel 绕过抓取阶段校验。
-    for base, rank in [
+    pairs = [
         ("当日融资买入额占融资余额比例", "当日融资买入额占融资余额比例近五年百分位"),
         ("平均维持担保比例(%)", "当日平均维持担保比例近五年百分位"),
-    ]:
+    ]
+    if "当日参与交易投资者占有负债投资者比例" in frame.columns:
+        pairs.append(("当日参与交易投资者占有负债投资者比例", "当日参与交易投资者占有负债投资者比例近五年百分位"))
+    for base, rank in pairs:
         if not frame[base].notna().equals(frame[rank].notna()):
             raise ValueError(f"{rank} 与基础指标 {base} 的缺失日期不一致")
     frame["交易日期"] = pd.to_datetime(frame["交易日期"], errors="raise")
     if frame.empty or frame["交易日期"].duplicated().any():
         raise ValueError("数据为空或交易日期重复")
+    for col in COLUMNS:
+        if col != "交易日期" and not frame[col].notna().any():
+            raise ValueError(f"指标列 {col} 全部为空，拒绝生成页面")
     frame = frame.sort_values("交易日期")
     data = []
     for record in frame[COLUMNS].to_dict("records"):
@@ -43,14 +52,24 @@ def build(input_path: Path, output_path: Path) -> None:
             else:
                 row[key] = None if pd.isna(value) else float(value)
         data.append(row)
+    latest_date = data[-1]["交易日期"]
     template = Path(__file__).resolve().parent / "site_template.html"
     html = template.read_text(encoding="utf-8")
     payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     html = html.replace("/*__DATA__*/[]", payload)
-    html = html.replace("__GENERATED_AT__", datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z"))
+    # 使用数据最新交易日作为确定性构建标识，避免无数据变更的重跑产生无效 Git 提交
+    html = html.replace("__GENERATED_AT__", latest_date)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(html, encoding="utf-8")
-    LOG.info("生成 %s；记录 %d 条；最新交易日 %s", output_path, len(data), data[-1]["交易日期"])
+    fd, tmp = tempfile.mkstemp(prefix="margin-page-", suffix=".tmp", dir=str(output_path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(html)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, output_path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    LOG.info("生成 %s；记录 %d 条；最新交易日 %s", output_path, len(data), latest_date)
 
 
 def main() -> int:

@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-抓取东方财富近五年融资融券数据，合并、计算比例及历史百分位，并导出 Excel。
+抓取东方财富融资融券数据，合并、计算比例及严格因果滚动近五年百分位，并原子导出 Excel。
 
-直接运行：
-    python eastmoney_margin_5y_merge.py
+使用说明：
+    python eastmoney_margin_5y_mergechatgpt.py
+    python eastmoney_margin_5y_mergechatgpt.py --years 5
+    python eastmoney_margin_5y_mergechatgpt.py --end-date 2026-07-25
+    python eastmoney_margin_5y_mergechatgpt.py --output data/融资融券近五年合并分析.xlsx
 
-可选参数：
-    python eastmoney_margin_5y_merge.py --years 5
-    python eastmoney_margin_5y_merge.py --end-date 2026-07-25
-    python eastmoney_margin_5y_merge.py --output 融资融券近五年合并分析.xlsx
+口径说明：
+    - 日期基准：北京时间（Asia/Shanghai）。
+    - 百分位口径：严格因果滚动窗口（对每个交易日 t 仅使用 [t - years, t] 有效样本计算平均秩百分位，
+      不含未来数据；为保证展示窗口前段满窗，抓取阶段自动回溯 2 * years 个日历年历史后裁剪输出）。
+    - 指数点位：东财原始沪深300/上证指数价格点位（不复权）。
 
 依赖：
     python -m pip install -U pandas openpyxl
+
+常见排错：
+    - HTTP 401/403/429：上游限流/拒绝，脚本立即停止不绕过，请稍后重试。
+    - PermissionError：目标 Excel 正被打开，请关闭后重试（脚本采用临时文件原子替换）。
 
 数据来源：
     https://data.eastmoney.com/rzrq/total.html
@@ -22,10 +30,15 @@
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left, bisect_right, insort
+from collections import deque
 import json
+import logging
 import math
+import os
 import socket
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -33,6 +46,7 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 try:
     import pandas as pd
@@ -45,6 +59,14 @@ except ImportError as exc:
     print(f"缺少依赖：{missing_name}")
     print("请先执行：python -m pip install -U pandas openpyxl")
     raise SystemExit(1) from exc
+
+LOG = logging.getLogger("eastmoney-margin")
+BJ_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def bj_today() -> date:
+    """返回北京时间（Asia/Shanghai）当日日期。"""
+    return datetime.now(BJ_TZ).date()
 
 
 API_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
@@ -155,10 +177,10 @@ FIELD_DESCRIPTIONS = {
     "收盘-上证指数(账户统计页)": "账户统计接口附带的上证指数收盘点位，源字段 SCI_CLOSE_PRICE。",
     "涨跌幅(%)-上证指数(账户统计页)": "账户统计接口附带的上证指数涨跌幅，单位为百分点，源字段 SCI_CHANGE_RATE。",
     "当日融资买入额占融资余额比例": "FIN_BUY_AMT ÷ FIN_BALANCE × 100，单位为百分点。",
-    "当日融资买入额占融资余额比例近五年百分位": "该比例在本次近五年有效样本中的平均秩百分位。",
+    "当日融资买入额占融资余额比例近五年百分位": "截至当日向前滚动五年有效样本的平均秩百分位（严格因果，不含未来数据）。",
     "当日参与交易投资者占有负债投资者比例": "INVESTOR_NUM ÷ MARGINLIAB_INVESTOR_NUM × 100，单位为百分点。",
-    "当日参与交易投资者占有负债投资者比例近五年百分位": "该比例在本次近五年有效样本中的平均秩百分位。",
-    "当日平均维持担保比例近五年百分位": "AVG_GUARANTEE_RATIO 在本次近五年有效样本中的平均秩百分位。",
+    "当日参与交易投资者占有负债投资者比例近五年百分位": "截至当日向前滚动五年有效样本的平均秩百分位（严格因果，不含未来数据）。",
+    "当日平均维持担保比例近五年百分位": "AVG_GUARANTEE_RATIO 截至当日向前滚动五年有效样本的平均秩百分位（严格因果，不含未来数据）。",
 }
 
 
@@ -268,31 +290,42 @@ def fetch_report(
         "filter": f"({date_field}>='{start_date.isoformat()}')",
     }
 
-    print(f"正在获取{display_name}……")
+    LOG.info("正在获取%s……", display_name)
     first_payload = get_json(base_params, referer)
     first_result = first_payload["result"]
-    pages = int(first_result.get("pages") or 1)
+    raw_pages = first_result.get("pages")
     expected_count = int(first_result.get("count") or 0)
-    records = list(first_result.get("data") or [])
-    print(
-        f"  接口显示约 {expected_count} 条，"
-        f"共 {pages} 页；正在下载第 1/{pages} 页"
-    )
+    first_data = first_result.get("data")
+    if not isinstance(first_data, list):
+        raise EastmoneyDataError(f"{display_name}第 1 页缺少 data 列表。")
+    records = list(first_data)
+    if raw_pages is None or int(raw_pages) < 1:
+        if expected_count > len(records):
+            raise EastmoneyDataError(
+                f"{display_name}分页元数据缺失（pages={raw_pages!r}，但 count={expected_count} > 首页 {len(records)} 条）。"
+            )
+        pages = 1
+    else:
+        pages = int(raw_pages)
+    LOG.info("  接口显示约 %d 条，共 %d 页；已获取第 1/%d 页（%d 条）", expected_count, pages, pages, len(records))
 
     for page_number in range(2, pages + 1):
         time.sleep(REQUEST_INTERVAL_SECONDS)
         params = dict(base_params)
         params["pageNumber"] = page_number
         payload = get_json(params, referer)
-        records.extend(payload["result"].get("data") or [])
-        print(
-            f"\r  正在下载第 {page_number}/{pages} 页，"
-            f"已取得 {len(records)} 条",
-            end="",
-            flush=True,
+        page_data = payload["result"].get("data")
+        if not isinstance(page_data, list) or not page_data:
+            raise EastmoneyDataError(
+                f"{display_name}第 {page_number}/{pages} 页返回空数据，疑似分页截断。"
+            )
+        records.extend(page_data)
+        LOG.info("  正在下载第 %d/%d 页，累计 %d 条", page_number, pages, len(records))
+
+    if expected_count > 0 and len(records) != expected_count:
+        raise EastmoneyDataError(
+            f"{display_name}分页总条数不符：接口声明 {expected_count} 条，实际取得 {len(records)} 条。"
         )
-    if pages > 1:
-        print()
 
     if not records:
         raise EastmoneyDataError(
@@ -309,7 +342,7 @@ def fetch_report(
     parsed_dates = pd.to_datetime(frame[date_field], errors="coerce").dt.normalize()
     bad_date_count = int(parsed_dates.isna().sum())
     if bad_date_count:
-        print(f"  警告：已丢弃 {bad_date_count} 条无法识别日期的记录。")
+        LOG.warning("  已丢弃 %d 条无法识别日期的记录。", bad_date_count)
     frame[date_field] = parsed_dates
     frame = frame.loc[frame[date_field].notna()].copy()
 
@@ -321,7 +354,7 @@ def fetch_report(
 
     duplicate_count = int(frame.duplicated(date_field).sum())
     if duplicate_count:
-        print(f"  警告：发现 {duplicate_count} 条重复日期，已保留接口排序后的第一条。")
+        LOG.warning("  发现 %d 条重复日期，已保留接口排序后的第一条。", duplicate_count)
         frame = frame.drop_duplicates(date_field, keep="first")
 
     frame = frame.sort_values(date_field, ascending=False).reset_index(drop=True)
@@ -330,10 +363,11 @@ def fetch_report(
             f"{display_name}经日期清洗后没有可用记录。"
         )
 
-    print(
-        f"  有效记录 {len(frame)} 条，日期范围 "
-        f"{frame[date_field].min():%Y-%m-%d} 至 "
-        f"{frame[date_field].max():%Y-%m-%d}"
+    LOG.info(
+        "  有效记录 %d 条，日期范围 %s 至 %s",
+        len(frame),
+        frame[date_field].min().strftime("%Y-%m-%d"),
+        frame[date_field].max().strftime("%Y-%m-%d"),
     )
     return frame
 
@@ -358,27 +392,24 @@ def to_numeric(frame: pd.DataFrame, columns: list[str]) -> None:
 def safe_ratio_percent(
     numerator: pd.Series, denominator: pd.Series
 ) -> pd.Series:
-    """返回百分点数，例如 0.0612 输出为 6.12。"""
+    """返回百分点数，例如 0.0612 输出为 6.12；分母非正（<=0）时返回缺失。"""
     denominator = pd.to_numeric(denominator, errors="coerce")
     numerator = pd.to_numeric(numerator, errors="coerce")
     result = numerator.div(denominator).mul(100)
-    result = result.where(denominator.ne(0))
+    result = result.where(denominator.gt(0))
     return result.replace([math.inf, -math.inf], pd.NA).astype("Float64")
 
 
 def percentile_rank(series: pd.Series) -> pd.Series:
     """
-    计算全样本平均秩百分位。
+    计算样本平均秩百分位（保留单序列辅助函数兼容旧调用/单测）。
 
     pandas 的 average rank 会对相同数值取其秩的平均值；
     pct=True 后结果范围为 (0, 1]，再乘 100 变为百分点。
     缺失值不参与样本，也保持为空。
     """
     numeric = pd.to_numeric(series, errors="coerce")
-    # pandas 的可空 Float64 在部分版本中 rank(pct=True) 会把 <NA> 排成最低名次。
-    # 转成常规 float/NaN，并在排名后再次按原始有效掩码清空。
     numeric = numeric.astype("float64")
-    # 对部分 pandas 版本显式使用非空子样本排名，避免缺失值计入分母。
     valid = numeric.dropna()
     ranked = pd.Series(float("nan"), index=numeric.index, dtype="float64")
     if not valid.empty:
@@ -386,8 +417,50 @@ def percentile_rank(series: pd.Series) -> pd.Series:
     return ranked
 
 
+def rolling_percentile_rank(
+    dates: pd.Series, series: pd.Series, *, years: int = 5
+) -> pd.Series:
+    """
+    计算严格因果的滚动近 N 年平均秩百分位（无未来函数）。
+
+    对每个有效交易日 t，仅使用区间 [t - years, t] 内的有效观测值计算同值平均秩百分位：
+        100 * (left + 1 + right) / (2 * count)
+    缺失值不入窗且结果保持为 NaN。
+    """
+    parsed_dates = pd.to_datetime(dates, errors="raise").dt.normalize()
+    numeric = pd.to_numeric(series, errors="coerce").astype("float64")
+    ranked = pd.Series(float("nan"), index=series.index, dtype="float64")
+    if series.empty:
+        return ranked
+
+    order = parsed_dates.argsort(kind="mergesort")
+    window: deque[tuple[date, float]] = deque()
+    sorted_values: list[float] = []
+    for pos in order:
+        idx = series.index[pos]
+        val = float(numeric.iat[pos])
+        if not math.isfinite(val):
+            continue
+        day = parsed_dates.iat[pos].date()
+        cutoff = subtract_years(day, years)
+        while window and window[0][0] < cutoff:
+            _, old = window.popleft()
+            sorted_values.pop(bisect_left(sorted_values, old))
+        insort(sorted_values, val)
+        window.append((day, val))
+        count = len(sorted_values)
+        left = bisect_left(sorted_values, val)
+        right = bisect_right(sorted_values, val)
+        ranked.at[idx] = 100.0 * (left + 1 + right) / (2 * count)
+    return ranked
+
+
 def prepare_merged_data(
-    total_raw: pd.DataFrame, account_raw: pd.DataFrame
+    total_raw: pd.DataFrame,
+    account_raw: pd.DataFrame,
+    *,
+    window_years: int = 5,
+    display_start_date: date | None = None,
 ) -> tuple[pd.DataFrame, list[dict[str, str]]]:
     require_columns(
         total_raw,
@@ -416,8 +489,12 @@ def prepare_merged_data(
     }
     account = account_raw.rename(columns=account_renames).copy()
 
+    total["交易日期"] = pd.to_datetime(total["交易日期"], errors="raise").dt.normalize()
+    account["交易日期"] = pd.to_datetime(account["交易日期"], errors="raise").dt.normalize()
+
+    non_numeric_fields = {"STATISTICS_DATE", "DATE_MARK"}
     numeric_account_fields = [
-        field for field in account_source_fields if field != "STATISTICS_DATE"
+        field for field in account_source_fields if field not in non_numeric_fields
     ]
     to_numeric(
         account,
@@ -437,8 +514,10 @@ def prepare_merged_data(
         merged["融资买入额(亿元)"],
         merged["融资余额(亿元)"],
     )
-    merged["当日融资买入额占融资余额比例近五年百分位"] = percentile_rank(
-        merged["当日融资买入额占融资余额比例"]
+    merged["当日融资买入额占融资余额比例近五年百分位"] = rolling_percentile_rank(
+        merged["交易日期"],
+        merged["当日融资买入额占融资余额比例"],
+        years=window_years,
     )
 
     merged["当日参与交易投资者占有负债投资者比例"] = safe_ratio_percent(
@@ -446,12 +525,23 @@ def prepare_merged_data(
         merged["有融资融券负债的投资者数量(名)"],
     )
     merged["当日参与交易投资者占有负债投资者比例近五年百分位"] = (
-        percentile_rank(merged["当日参与交易投资者占有负债投资者比例"])
+        rolling_percentile_rank(
+            merged["交易日期"],
+            merged["当日参与交易投资者占有负债投资者比例"],
+            years=window_years,
+        )
     )
 
-    merged["当日平均维持担保比例近五年百分位"] = percentile_rank(
-        merged["平均维持担保比例(%)"]
+    merged["当日平均维持担保比例近五年百分位"] = rolling_percentile_rank(
+        merged["交易日期"],
+        merged["平均维持担保比例(%)"],
+        years=window_years,
     )
+
+    if display_start_date is not None:
+        merged = merged.loc[
+            merged["交易日期"] >= pd.Timestamp(display_start_date)
+        ].copy()
 
     # 用户指定的三项沪深300数据放最前，随后是账户统计全部字段和计算列。
     account_columns = [
@@ -643,23 +733,28 @@ def export_excel(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     info_rows = [
-        {"项目": "数据起始日期", "内容": start_date.isoformat()},
+        {"项目": "展示起始日期", "内容": start_date.isoformat()},
         {"项目": "数据结束日期", "内容": end_date.isoformat()},
         {"项目": "合并方式", "内容": "按交易日期一对一外连接，保留任一来源存在的日期。"},
         {
             "项目": "百分位口径",
             "内容": (
-                "在本次日期范围内，对全部有效样本计算平均秩百分位；"
-                "同值取平均秩，空值不参与。"
+                "严格因果滚动近五年平均秩百分位：对每个交易日 t 仅使用 [t-5年, t] 有效样本，"
+                "不含未来数据；同值取平均秩，空值不参与。"
             ),
         },
         {"项目": "交易总量页", "内容": TOTAL_PAGE_URL},
         {"项目": "账户统计页", "内容": ACCOUNT_PAGE_URL},
     ]
 
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{output_path.name}-", suffix=".xlsx", dir=str(output_path.parent)
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
     try:
         with pd.ExcelWriter(
-            output_path,
+            tmp_path,
             engine="openpyxl",
             date_format="yyyy-mm-dd",
             datetime_format="yyyy-mm-dd",
@@ -682,10 +777,15 @@ def export_excel(
 
             writer.book["运行说明"].column_dimensions["A"].width = 24
             writer.book["运行说明"].column_dimensions["B"].width = 92
+        os.chmod(tmp_path, 0o644)
+        tmp_path.replace(output_path)
     except PermissionError as exc:
         raise PermissionError(
             f"无法写入 {output_path}。若文件正被 Excel 打开，请关闭后重试。"
         ) from exc
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
 
 
 def validate_result(
@@ -702,12 +802,39 @@ def validate_result(
         pd.Timestamp(start_date), pd.Timestamp(end_date), inclusive="both"
     ).all():
         raise EastmoneyDataError("合并结果包含指定日期范围之外的数据。")
+    if (merged["交易日期"].dt.date > bj_today()).any():
+        raise EastmoneyDataError("合并结果包含未来日期。")
 
-    # 外连接后，账户统计页每个有效日期都应保留。
-    account_dates = set(account_raw["STATISTICS_DATE"].dropna())
+    # 外连接后，展示区间内的账户统计页每个有效日期都应保留。
+    account_dates = {
+        ts
+        for ts in account_raw["STATISTICS_DATE"].dropna()
+        if pd.Timestamp(start_date) <= ts <= pd.Timestamp(end_date)
+    }
     merged_dates = set(merged["交易日期"].dropna())
     if not account_dates.issubset(merged_dates):
         raise EastmoneyDataError("合并过程中丢失了账户统计页的日期。")
+
+    # 核心指标与基础列严禁全为空，杜绝脏数据静默发布全 null 看板。
+    for req_col in (
+        "收盘-沪深300",
+        "融资余额(亿元)",
+        "融资买入额(亿元)",
+        "平均维持担保比例(%)",
+        "当日融资买入额占融资余额比例",
+        "当日融资买入额占融资余额比例近五年百分位",
+        "当日参与交易投资者占有负债投资者比例",
+        "当日参与交易投资者占有负债投资者比例近五年百分位",
+        "当日平均维持担保比例近五年百分位",
+    ):
+        if req_col in merged.columns and not merged[req_col].notna().any():
+            raise EastmoneyDataError(f"核心指标列 {req_col} 全部为空，拒绝发布。")
+
+    for positive_col in ("收盘-沪深300", "融资余额(亿元)", "平均维持担保比例(%)"):
+        if positive_col in merged.columns:
+            vals = pd.to_numeric(merged[positive_col], errors="coerce").dropna()
+            if (vals <= 0).any():
+                raise EastmoneyDataError(f"{positive_col} 包含非正数值。")
 
     # 百分位不能在其基础指标缺失的日期单独出现。
     for base, rank in [
@@ -724,8 +851,8 @@ def validate_result(
         "当日平均维持担保比例近五年百分位",
     ]:
         values = pd.to_numeric(merged[column], errors="coerce").dropna()
-        if not values.between(0, 100, inclusive="both").all():
-            raise EastmoneyDataError(f"{column} 出现 0—100 之外的数值。")
+        if values.empty or not values.between(0, 100, inclusive="both").all():
+            raise EastmoneyDataError(f"{column} 为空或出现 0—100 之外的数值。")
 
     check_rows = merged.dropna(
         subset=[
@@ -734,12 +861,13 @@ def validate_result(
             "当日融资买入额占融资余额比例",
         ]
     )
-    if not check_rows.empty:
-        row = check_rows.iloc[0]
-        expected = row["融资买入额(亿元)"] / row["融资余额(亿元)"] * 100
-        actual = row["当日融资买入额占融资余额比例"]
-        if not math.isclose(float(actual), float(expected), rel_tol=1e-10):
-            raise EastmoneyDataError("融资买入额占融资余额比例抽样校验失败。")
+    if check_rows.empty:
+        raise EastmoneyDataError("缺少可用于比例抽样校验的有效记录。")
+    row = check_rows.iloc[0]
+    expected = row["融资买入额(亿元)"] / row["融资余额(亿元)"] * 100
+    actual = row["当日融资买入额占融资余额比例"]
+    if not math.isclose(float(actual), float(expected), rel_tol=1e-10):
+        raise EastmoneyDataError("融资买入额占融资余额比例抽样校验失败。")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -747,20 +875,20 @@ def build_parser() -> argparse.ArgumentParser:
     default_output = script_dir / "融资融券近五年合并分析.xlsx"
 
     parser = argparse.ArgumentParser(
-        description="抓取并合并东方财富近五年融资融券数据，计算比例与百分位。"
+        description="抓取并合并东方财富融资融券数据，计算比例与严格因果滚动近五年百分位。"
     )
     parser.add_argument(
         "--years",
         type=int,
         default=5,
-        help="回溯日历年数，默认 5。",
+        help="展示与滚动百分位窗口年数，默认 5（抓取阶段自动回溯 2*years 年保证满窗）。",
     )
     parser.add_argument(
         "--end-date",
         type=parse_iso_date,
-        default=date.today(),
+        default=None,
         metavar="YYYY-MM-DD",
-        help="数据截止日期，默认今天。",
+        help="数据截止日期，默认北京时间今日。",
     )
     parser.add_argument(
         "--output",
@@ -772,61 +900,74 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler("run.log", encoding="utf-8")],
+    )
     args = build_parser().parse_args()
     if not 1 <= args.years <= 30:
-        print("--years 必须在 1 到 30 之间。", file=sys.stderr)
+        LOG.error("--years 必须在 1 到 30 之间。")
         return 2
 
-    end_date: date = args.end_date
-    start_date = subtract_years(end_date, args.years)
+    end_date: date = args.end_date or bj_today()
+    display_start_date = subtract_years(end_date, args.years)
+    # 抓取 2*years 年历史，确保展示窗口首日即具备完整 years 年因果滚动分位样本
+    fetch_start_date = subtract_years(display_start_date, args.years)
     output_path: Path = args.output.expanduser()
     if output_path.suffix.lower() != ".xlsx":
         output_path = output_path.with_suffix(".xlsx")
     output_path = output_path.resolve()
 
-    print("=" * 68)
-    print("东方财富融资融券近五年合并分析")
-    print(f"日期范围：{start_date} 至 {end_date}（含首尾日期）")
-    print("=" * 68)
+    LOG.info("东方财富融资融券近 %d 年因果滚动合并分析", args.years)
+    LOG.info("抓取范围：%s 至 %s；展示范围：%s 至 %s", fetch_start_date, end_date, display_start_date, end_date)
 
     try:
         total_raw = fetch_report(
             **TOTAL_REPORT,
-            start_date=start_date,
+            start_date=fetch_start_date,
             end_date=end_date,
             display_name="融资融券交易总量数据",
         )
         time.sleep(REQUEST_INTERVAL_SECONDS)
         account_raw = fetch_report(
             **ACCOUNT_REPORT,
-            start_date=start_date,
+            start_date=fetch_start_date,
             end_date=end_date,
             display_name="融资融券账户统计数据",
         )
 
-        print("正在合并数据并计算比例、近五年百分位……")
-        merged, dictionary_rows = prepare_merged_data(total_raw, account_raw)
-        validate_result(merged, account_raw, start_date, end_date)
+        LOG.info("正在合并数据并计算比例及因果滚动近 %d 年百分位……", args.years)
+        merged, dictionary_rows = prepare_merged_data(
+            total_raw,
+            account_raw,
+            window_years=args.years,
+            display_start_date=display_start_date,
+        )
+        validate_result(merged, account_raw, display_start_date, end_date)
 
-        print("正在生成 Excel……")
+        LOG.info("正在原子生成 Excel：%s", output_path)
         export_excel(
             merged,
             dictionary_rows,
             output_path,
-            start_date,
+            display_start_date,
             end_date,
         )
 
-    except (EastmoneyDataError, OSError, ValueError, KeyError) as exc:
-        print(f"\n运行失败：{exc}", file=sys.stderr)
+    except (EastmoneyDataError, OSError, ValueError, KeyError):
+        LOG.exception("两融数据抓取与合并失败；未破坏既有输出文件")
         return 1
 
     account_rows = int(merged["融资余额(亿元)"].notna().sum())
     total_rows = int(merged["收盘-沪深300"].notna().sum())
-    print("\n处理完成！")
-    print(f"合并结果：{len(merged)} 行")
-    print(f"其中账户统计有效行：{account_rows}；沪深300有效行：{total_rows}")
-    print(f"输出文件：{output_path}")
+    LOG.info(
+        "处理完成：合并结果 %d 行（账户统计有效 %d 行，沪深300有效 %d 行），输出 %s",
+        len(merged),
+        account_rows,
+        total_rows,
+        output_path,
+    )
     return 0
 
 
