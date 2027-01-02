@@ -277,12 +277,14 @@ def validate_record(
 
 
 def _extract_amount_yi(item: dict[str, Any], yi_key: str, raw_key: str) -> float | None:
-    """提取成交额（亿元）：优先使用接口已换算的 *Yi 字段，否则由千元除以 1e5。"""
+    """提取成交额（亿元）：优先使用接口已换算的 *Yi 字段，否则由千元除以 1e5。
+    若接口返回非正值（<=0），原样传给 validate_record 显性拒绝，不静默转 None 绕过交叉校验。
+    """
     val_yi = to_float(item.get(yi_key))
-    if val_yi is not None and val_yi > 0:
+    if val_yi is not None:
         return val_yi
     val_raw = to_float(item.get(raw_key))
-    if val_raw is not None and val_raw > 0:
+    if val_raw is not None:
         return val_raw / 1e5
     return None
 
@@ -448,9 +450,9 @@ def merge_market_series(
     for d, rec in api_valid.items():
         _upsert(d, rec, prefer_over_existing=True)
 
-    # 3. 再合入网页表格（补充最近约 30 个被 API 隐藏的交易日；不降级已有 API 精度）
+    # 3. 再合入网页表格（仅填补缺失/缺口日，绝不以 2 位小数降级覆盖已有 4 位小数 API 快照）
     for d, rec in html_recent.items():
-        _upsert(d, rec, prefer_over_existing=(d not in api_valid))
+        _upsert(d, rec, prefer_over_existing=False)
 
     after_valid = sum(1 for v in merged.values() if v is not None)
     remaining_gaps = sum(1 for v in merged.values() if v is None)
@@ -713,6 +715,10 @@ class LeguClient:
             items = payload.get("items") if isinstance(payload, dict) else None
             if isinstance(items, list) and items:
                 valid, cal_dates = parse_api_items(items, today=today)
+                if not valid:
+                    last_err = ValueError(f"{slug} API 返回 {len(items)} 条但有效记录为 0")
+                    LOG.warning("%s token 日期 %s 返回 %d 条但有效记录为 0，拒绝当作成功", slug, probe_day.isoformat(), len(items))
+                    continue
                 LOG.info(
                     "%s API 有效（日期 %s）：总骨架 %d 条，有效 %d 条，隐藏 %d 条",
                     slug, probe_day.isoformat(), len(cal_dates), len(valid), len(cal_dates) - len(valid),
@@ -734,7 +740,7 @@ def fetch_index_tencent(
     *,
     session: requests.Session | None = None,
 ) -> dict[str, float]:
-    """腾讯日 K 行情（分页向前回溯，单次 800 根）。"""
+    """腾讯日 K 行情（不复权，分页向前回溯，单次 800 根）。"""
     sess = session or requests.Session()
     headers = {
         "User-Agent": USER_AGENT,
@@ -744,6 +750,7 @@ def fetch_index_tencent(
     start_s = start.isoformat()
     cur_end = end
     rows: dict[str, float] = {}
+    prev_earliest: str | None = None
 
     for page_idx in range(40):
         end_s = cur_end.isoformat()
@@ -769,8 +776,9 @@ def fetch_index_tencent(
         for d, c in page:
             rows[d] = c
         earliest = min(d for d, _ in page)
-        if len(klines) < TENCENT_CHUNK or earliest <= start_s:
+        if earliest <= start_s or (prev_earliest is not None and earliest >= prev_earliest):
             break
+        prev_earliest = earliest
         cur_end = date.fromisoformat(earliest) - timedelta(days=1)
         if cur_end < start:
             break
@@ -786,13 +794,14 @@ def fetch_index_sina(
     *,
     session: requests.Session | None = None,
 ) -> dict[str, float]:
-    """新浪财经指数日 K 行情（单次请求，适合日常增量与备选回退）。"""
+    """新浪财经指数日 K 行情（不复权单次请求，适合日常增量与备选回退）。"""
     sess = session or requests.Session()
     headers = {
         "User-Agent": USER_AGENT,
         "Referer": "https://finance.sina.com.cn/",
     }
-    span_days = max(30, int((end - start).days * 0.8) + 60)
+    anchor_end = max(end, bj_today())
+    span_days = max(30, int((anchor_end - start).days * 0.8) + 60)
     datalen = min(4000, max(100, span_days))
     url = (
         "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_k=/"
@@ -822,14 +831,14 @@ def fetch_index_eastmoney(
     *,
     session: requests.Session | None = None,
 ) -> dict[str, float]:
-    """东方财富指数日 K 行情（第三兜底源）。"""
+    """东方财富指数日 K 行情（不复权，第三兜底源）。"""
     sess = session or requests.Session()
     params = {
         "secid": secid,
         "fields1": "f1,f2,f3,f4,f5,f6",
         "fields2": "f51,f52,f53,f54,f55,f56",
         "klt": "101",
-        "fqt": "1",
+        "fqt": "0",
         "beg": start.strftime("%Y%m%d"),
         "end": end.strftime("%Y%m%d"),
         "lmt": "5000",
@@ -1011,7 +1020,19 @@ def run(
                     disabled_providers=disabled_providers,
                 )
                 before_n = len(existing_map)
-                existing_map.update(fresh)
+                if full_index_refresh:
+                    existing_map.update(fresh)
+                else:
+                    for d_str, close_val in fresh.items():
+                        if d_str not in existing_map:
+                            existing_map[d_str] = close_val
+                        else:
+                            old_val = existing_map[d_str]
+                            if old_val > 0 and abs(close_val - old_val) / old_val > 0.005:
+                                LOG.warning(
+                                    "[指数 %s] 重叠日 %s 收盘价差异较大（旧=%.4f 新=%.4f，来源=%s），保留原值",
+                                    code, d_str, old_val, close_val, src,
+                                )
                 idx_ok += 1
                 LOG.info(
                     "[指数 %s %s] 来源=%s，区间=%s~%s，共 %d 日（新增 %d）",

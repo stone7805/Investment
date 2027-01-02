@@ -231,6 +231,101 @@ class FetchUnitTests(unittest.TestCase):
             loaded = read_snapshot(snap)
             self.assertAlmostEqual(loaded["ashares"]["2026-10-19"]["pct"], 42.35)
 
+    def test_html_fallback_preserves_4dec_api_precision(self):
+        existing = {
+            "2026-12-30": {"close": 3583.5712, "top5_yi": 5347.7912, "total_yi": 12576.3345, "pct": 42.5227}
+        }
+        html_recent = {
+            "2026-12-30": {"close": 3583.57, "top5_yi": 5347.79, "total_yi": 12576.33, "pct": 42.52},
+            "2026-12-31": {"close": 3610.97, "top5_yi": 5766.98, "total_yi": 13183.94, "pct": 43.74},
+        }
+        merged, _ = merge_market_series(
+            existing=existing,
+            api_valid={},
+            html_recent=html_recent,
+            calendar_dates={"2026-12-30", "2026-12-31"},
+        )
+        # 已有 4 位小数记录不得被 2 位小数网页表降级覆盖，新日期正常补入
+        self.assertAlmostEqual(merged["2026-12-30"]["pct"], 42.5227, places=4)
+        self.assertAlmostEqual(merged["2026-12-30"]["close"], 3583.5712, places=4)
+        self.assertAlmostEqual(merged["2026-12-31"]["pct"], 43.74, places=4)
+
+    def test_all_malformed_api_rejected_and_negative_turnover_not_bypassed(self):
+        from congestion.fetch import LeguClient
+        today = date(2026, 12, 31)
+        # 负成交额不得被静默剥离绕过校验
+        valid, _ = parse_api_items(
+            [{"date": "2026-12-31", "close": 3350.0, "congestion": 45.0,
+              "top5AmountYi": -100.0, "totalAmountYi": 10000.0}],
+            today=today,
+        )
+        self.assertEqual(valid, {})
+
+        # API 返回非空 items 但全部异常（valid={}）且无网页数据时必须报错，不写空骨架
+        fake_page = mock.Mock(status_code=200, text="<html></html>")
+        fake_api = mock.Mock(status_code=200)
+        fake_api.json.return_value = {"items": [{"date": "2026-12-31", "close": -10.0, "congestion": 45.0}]}
+        sess = mock.Mock()
+        sess.headers = {}
+        sess.get.side_effect = [fake_page, fake_api, fake_api, fake_api]
+        client = LeguClient(session=sess)
+        with self.assertRaises(RuntimeError):
+            client.fetch_market("ashares-congestion", today=today)
+
+    def test_index_tencent_server_cap_pagination_and_eastmoney_unadjusted(self):
+        from congestion.fetch import fetch_index_eastmoney, fetch_index_sina, fetch_index_tencent
+
+        # 模拟腾讯服务端上限 640（< 800）仍应继续向前回溯
+        days = []
+        d = date(2022, 1, 4)
+        while len(days) < 900:
+            if d.weekday() < 5:
+                days.append(d.isoformat())
+            d += timedelta(days=1)
+
+        def fake_get(url, **kwargs):
+            p = url.split("param=")[1]
+            parts = p.split("%2C") if "%2C" in p else p.split(",")
+            s_d, e_d = parts[2], parts[3]
+            sub = [x for x in days if s_d <= x <= e_d][-640:]
+            resp = mock.Mock(status_code=200)
+            resp.json.return_value = {"data": {"sh000001": {"day": [[x, "3000", "3100", "3120", "2990"] for x in sub]}}}
+            return resp
+
+        sess = mock.Mock()
+        sess.get.side_effect = fake_get
+        with mock.patch("congestion.fetch.time.sleep"):
+            rows = fetch_index_tencent("sh000001", date.fromisoformat(days[0]), date.fromisoformat(days[-1]), session=sess)
+        self.assertEqual(len(rows), 900)
+
+        # 新浪历史区间 datalen 应按距今日跨度计算，而非 end - start
+        sina_urls = []
+        def fake_sina(url, **kwargs):
+            sina_urls.append(url)
+            resp = mock.Mock(status_code=200, text='var _k=[{"day":"2015-06-12","close":"5166.35"}]')
+            return resp
+
+        sess2 = mock.Mock()
+        sess2.get.side_effect = fake_sina
+        s_rows = fetch_index_sina("sh000001", date(2015, 1, 1), date(2016, 12, 31), session=sess2)
+        self.assertIn("2015-06-12", s_rows)
+        datalen = int(sina_urls[0].split("datalen=")[1])
+        self.assertGreaterEqual(datalen, 2000)
+
+        # 东财指数必须请求不复权 fqt="0"
+        em_params = []
+        def fake_em(url, params=None, **kwargs):
+            em_params.append(dict(params or {}))
+            resp = mock.Mock(status_code=200)
+            resp.json.return_value = {"data": {"klines": ["2026-12-31,3600,3610.97,3620,3590,100"]}}
+            return resp
+
+        sess3 = mock.Mock()
+        sess3.get.side_effect = fake_em
+        fetch_index_eastmoney("1.000001", date(2026, 12, 1), date(2026, 12, 31), session=sess3)
+        self.assertEqual(em_params[0]["fqt"], "0")
+
+
 
 class BuildAndRepoTests(unittest.TestCase):
     def test_gap_aware_ma_never_bridges_gaps(self):
@@ -342,6 +437,27 @@ class BuildAndRepoTests(unittest.TestCase):
         self.assertEqual(resolve_index_code("000300.sh", "ashares"), "000300.SH")
         with self.assertRaises(ValueError):
             resolve_index_code("不存在的指数", "ashares")
+
+    def test_latest_ma5_rank_pct_never_zero_on_rounding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "snap.csv"
+            idx = Path(tmp) / "idx.csv"
+
+            def mutate(i, r):
+                # 前 25 天 40%，最后 5 天平均恰好为 20.00004（四舍五入后 20.0 < 20.00004）
+                if i >= 25:
+                    pct = 20.0002 if i == 29 else 20.0
+                    top5 = pct * 100.0
+                    for m in MARKET_KEYS:
+                        r[f"{m}_pct"] = f"{pct:.4f}"
+                        r[f"{m}_top5_yi"] = f"{top5:.4f}"
+                        r[f"{m}_total_yi"] = "10000.0000"
+
+            self._write_synth_snapshots(snap, idx, n=30, mutate=mutate)
+            payload = load_payload(snap, idx, min_valid_rows=20, today=date(2026, 12, 27))
+            rank_pct = payload["markets"]["ashares"]["stats"]["latest_ma5_rank_pct"]
+            self.assertGreater(rank_pct, 0.0)
+
 
 
 if __name__ == "__main__":

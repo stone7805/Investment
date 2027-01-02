@@ -267,7 +267,8 @@ def load_payload(
         valid_ma5 = [v for v in ma5 if v is not None]
 
         latest_raw = float(pcts[last_i])  # type: ignore[arg-type]
-        latest_ma5 = round(ma5[last_i], 4) if ma5[last_i] is not None else None
+        raw_latest_ma5 = ma5[last_i]
+        latest_ma5 = round(raw_latest_ma5, 4) if raw_latest_ma5 is not None else None
         latest_ma10 = round(ma10[last_i], 4) if ma10[last_i] is not None else None
         latest_ma20 = round(ma20[last_i], 4) if ma20[last_i] is not None else None
 
@@ -284,8 +285,8 @@ def load_payload(
 
         latest_rank_pct = 100.0 * sum(v <= latest_raw for v in valid_vals) / len(valid_vals)
         latest_ma5_rank_pct = (
-            100.0 * sum(v <= latest_ma5 for v in valid_ma5) / len(valid_ma5)
-            if latest_ma5 is not None and valid_ma5
+            100.0 * sum(v <= raw_latest_ma5 for v in valid_ma5) / len(valid_ma5)
+            if raw_latest_ma5 is not None and valid_ma5
             else None
         )
 
